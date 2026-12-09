@@ -41,6 +41,12 @@ docker compose up -d rlhf asr
 - **Administration:** <http://localhost:8080/admin>
 - **File/live transcription:** <http://localhost:8000>
 
+Annotators create an account with a participant ID and password, then sign in
+to begin annotation. Account passwords use the same salted PBKDF2-HMAC-SHA256
+format as the administrator password and are stored in the feedback database;
+plaintext passwords are never stored. This template uses open local
+registration and does not require an email service.
+
 Sign in to administration with the initial password **`change-me`**, then use
 **Change Password** before allowing access beyond localhost. The password
 configuration persists across restarts. For interactive recovery:
@@ -86,8 +92,8 @@ Keep an independent benchmark for release-quality claims.
 ### 3. Generate pairs and annotate
 
 Enable a training corpus and run the coordinator to generate transcription
-pairs. Annotators enter a participant identifier, listen and compare the two
-transcriptions. Configure refill and automatic-training thresholds in
+pairs. Annotators sign in with their participant account, listen and compare
+the two transcriptions. Configure refill and automatic-training thresholds in
 administration.
 
 On a single GPU, run training/generation separately from ASR:

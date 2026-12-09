@@ -3,7 +3,7 @@
  *
  * Simulates 50 concurrent annotators, each maintaining their own session and
  * performing the full annotation loop:
- *   POST /setup → GET /api/pair → GET /audio/<id> → POST /api/submit → GET /api/stats
+ *   POST /signup → GET /api/pair → GET /audio/<id> → POST /api/submit → GET /api/stats
  * with periodic POST /api/heartbeat.
  *
  * PREREQUISITE: Run the seed script inside the web container BEFORE this test:
@@ -91,9 +91,9 @@ export const options = {
 // ---------------------------------------------------------------------------
 
 export function setup() {
-  const res = http.get(`${BASE_URL}/setup`, requestParams("setup"));
+  const res = http.get(`${BASE_URL}/login`, requestParams("login"));
   check(res, {
-    "server is reachable (GET /setup = 200)": (r) => r.status === 200,
+    "server is reachable (GET /login = 200)": (r) => r.status === 200,
   });
   if (res.status !== 200) {
     console.error(`[setup] Server not reachable at ${BASE_URL}. Aborting.`);
@@ -136,11 +136,15 @@ export default function ({ baseUrl }) {
   // ── 1. Establish session (once per VU lifetime) ──────────────────────────
   if (!sessionEstablished) {
     const setupRes = http.post(
-      `${baseUrl}/setup`,
+      `${baseUrl}/signup`,
       // application/x-www-form-urlencoded -- FastAPI Form() accepts this.
-      { participant_id: `load_vu${__VU}_${Date.now()}` },
+      {
+        participant_id: `load_vu${__VU}_${Date.now()}`,
+        password: "load-test-password",
+        confirm_password: "load-test-password",
+      },
       // Follow the 303 redirect so /annotate page is also loaded (realistic).
-      requestParams("setup")
+      requestParams("signup")
     );
 
     const setupOk = check(setupRes, {

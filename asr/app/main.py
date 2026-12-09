@@ -362,18 +362,10 @@ def extract_metric(data, attr_name, round_to=None):
 def index(
     request: Request,
     lang: str = Query(default=None),
-    accept_language: str | None = Header(default=None),
 ):
     """Frontend for file processing, with recording from microphone."""
     if not lang or lang not in STRINGS:
-        lang = 'en'  # default
-        if accept_language:
-            # try to read language from browser header
-            for part in accept_language.split(','):
-                lang_tag = part[:2].lower()
-                if lang_tag in STRINGS:
-                    lang = lang_tag
-                    break
+        lang = 'en'
 
     return templates.TemplateResponse(
         request=request,

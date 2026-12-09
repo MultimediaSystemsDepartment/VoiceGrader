@@ -3,7 +3,7 @@
  *
  * Unlike loadtest.js (ramping-vus, audio streaming, full perf thresholds),
  * this script runs a fixed VU count for a fixed duration and focuses on
- * annotation DB operations: setup → get pair → submit → stats.
+ * annotation DB operations: sign up → get pair → submit → stats.
  * Audio fetching is configurable. Local synthetic seed pairs use virtual file
  * paths, while remote endurance runs can exercise the real audio endpoint.
  *
@@ -93,9 +93,9 @@ let pairCount    = 0;
 // ---------------------------------------------------------------------------
 
 export function setup() {
-  const res = http.get(`${BASE_URL}/setup`, requestParams("setup"));
+  const res = http.get(`${BASE_URL}/login`, requestParams("login"));
   if (!check(res, { "server reachable": (r) => r.status === 200 })) {
-    console.error(`[setup] ${BASE_URL}/setup returned ${res.status} — is the container running?`);
+    console.error(`[setup] ${BASE_URL}/login returned ${res.status} — is the container running?`);
   }
   return { baseUrl: BASE_URL };
 }
@@ -125,9 +125,13 @@ export default function ({ baseUrl }) {
   if (!sessionReady) {
     const participantId = `sim_vu${__VU}_${Date.now()}`;
     const res = http.post(
-      `${baseUrl}/setup`,
-      { participant_id: participantId },
-      requestParams("setup", { redirects: 0 })
+      `${baseUrl}/signup`,
+      {
+        participant_id: participantId,
+        password: "load-test-password",
+        confirm_password: "load-test-password",
+      },
+      requestParams("signup", { redirects: 0 })
     );
     const capacityError = (res.body || "").includes("Server is at capacity");
     if (capacityError) capacityErrors.add(1);

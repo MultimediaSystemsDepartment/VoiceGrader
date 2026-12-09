@@ -387,7 +387,7 @@ def test_endurance_burst_requires_completed_annotations() -> None:
     assert "audioDuration.add(Date.now() - audioStarted)" in source
     assert "successfulSubmissions.add(1)" in source
     assert 'typeof body === "string"' in source
-    assert 'requestParams("setup", { redirects: 0 })' in source
+    assert 'requestParams("signup", { redirects: 0 })' in source
     assert 'jar.set(baseUrl, "session_id"' in source
     assert 'session_errors:   ["count<1"]' in source
     assert "noCookiesReset: true" in source

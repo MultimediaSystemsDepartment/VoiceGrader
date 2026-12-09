@@ -72,8 +72,8 @@ from utils.bridge_auth import ensure_bridge_token
 from web.publication_api import router as publication_router
 from utils.structured_events import StructuredEventWriter
 from utils.admin_password import (
-    MIN_PASSWORD_LENGTH, PasswordConfig, load_password_config, password_config_path,
-    password_fingerprint, save_password_config, verify_password,
+    MIN_PASSWORD_LENGTH, PasswordConfig, create_password_config, load_password_config,
+    password_config_path, password_fingerprint, save_password_config, verify_password,
 )
 
 setup_logging(logs_dir=DEFAULT_PATHS.logs_dir)
@@ -118,6 +118,43 @@ def _is_admin(request: Request) -> bool:
         return False
     fingerprint = _get_store().get_setting("admin_session_password_fingerprint", "")
     return secrets.compare_digest(fingerprint, password_fingerprint(_load_password_config()))
+
+
+_MAX_PARTICIPANT_ID_LENGTH = 100
+
+
+def _participant_key(participant_id: str) -> str:
+    return participant_id.strip().casefold()
+
+
+def _annotator_password_config(account: dict) -> PasswordConfig:
+    return PasswordConfig(
+        iterations=int(account["password_iterations"]),
+        salt=str(account["password_salt"]),
+        hash=str(account["password_hash"]),
+    )
+
+
+def _authenticated_annotator(request: Request) -> dict | None:
+    session_id = request.cookies.get("session_id", "")
+    if not session_id:
+        return None
+    store = _get_store()
+    account = store.get_annotator_account_by_session(session_id)
+    if not account or not store.session_exists(session_id):
+        return None
+    fingerprint = str(account.get("session_password_fingerprint") or "")
+    expected = password_fingerprint(_annotator_password_config(account))
+    if not secrets.compare_digest(fingerprint, expected):
+        return None
+    return account
+
+
+def _require_annotator(request: Request) -> dict:
+    account = _authenticated_annotator(request)
+    if account is None:
+        raise HTTPException(status_code=401, detail="No authenticated annotator session.")
+    return account
 
 
 async def _reservation_cleanup_loop() -> None:
@@ -802,77 +839,193 @@ def _diagnostics_pending_action(store: FeedbackStore, status: dict) -> str | Non
 
 @app.get("/", response_class=HTMLResponse)
 async def root(request: Request):
-    return RedirectResponse(url="/setup")
+    return RedirectResponse(
+        url="/annotate" if _authenticated_annotator(request) else "/login"
+    )
 
 
 @app.get("/setup", response_class=HTMLResponse)
 async def setup_page(request: Request):
+    return RedirectResponse(url="/login")
+
+
+@app.post("/setup")
+async def setup_submit():
+    return RedirectResponse(url="/login", status_code=303)
+
+
+def _auth_page(
+    request: Request,
+    *,
+    creating_account: bool,
+    error: str | None = None,
+    status_code: int = 200,
+):
     return templates.TemplateResponse(
-        request, "setup.html", {"error": None}
+        request,
+        "annotator_auth.html",
+        {
+            "creating_account": creating_account,
+            "error": error,
+            "min_password_length": MIN_PASSWORD_LENGTH,
+            "max_participant_id_length": _MAX_PARTICIPANT_ID_LENGTH,
+        },
+        status_code=status_code,
     )
 
 
-def _start_annotation_session(request: Request, participant_id: str):
+def _start_annotation_session(request: Request, account: dict):
     store = _get_store()
+    previous_session = str(account.get("session_id") or "")
+    if previous_session:
+        store.clear_annotator_session(
+            str(account["participant_key"]), previous_session
+        )
+        store.remove_session(previous_session)
+        store.close_session(previous_session)
     try:
         max_sessions = int(store.get_setting("max_concurrent_sessions", "10"))
     except ValueError:
         max_sessions = 10
     active = store.count_active_sessions(timeout_s=_SESSION_TIMEOUT_SECONDS)
     if active >= max_sessions:
-        return templates.TemplateResponse(
+        return _auth_page(
             request,
-            "setup.html",
-            {
-                "error": (
-                    f"Osiągnięto limit aktywnych adnotatorów ({active}/{max_sessions}). "
-                    "Spróbuj ponownie za kilka minut. / "
-                    f"Server is at capacity ({active}/{max_sessions} active annotators). "
-                    "Please try again in a few minutes."
-                ),
-            },
+            creating_account=False,
+            error=(
+                f"Osiągnięto limit aktywnych adnotatorów ({active}/{max_sessions}). "
+                "Spróbuj ponownie za kilka minut. / "
+                f"Server is at capacity ({active}/{max_sessions} active annotators). "
+                "Please try again in a few minutes."
+            ),
         )
+    participant_id = str(account["participant_id"])
     session = AnnotationSession.new(
         participant_id=participant_id,
         machine_id="web",
     )
     store.open_session(session)
     store.upsert_session(session.id, participant_id)
+    config = _annotator_password_config(account)
+    store.set_annotator_session(
+        str(account["participant_key"]),
+        session.id,
+        password_fingerprint(config),
+    )
     resp = RedirectResponse(url="/annotate", status_code=303)
-    resp.set_cookie("session_id", session.id, httponly=True)
-    resp.set_cookie("participant_id", participant_id)
+    resp.set_cookie("session_id", session.id, httponly=True, samesite="strict")
+    resp.delete_cookie("participant_id")
     return resp
 
 
-@app.post("/setup")
-async def setup_submit(
-    request: Request,
-    participant_id: str = Form(...),
-):
-    if not participant_id.strip():
-        return templates.TemplateResponse(
+@app.get("/login", response_class=HTMLResponse)
+async def annotator_login_page(request: Request):
+    if _authenticated_annotator(request):
+        return RedirectResponse("/annotate")
+    return _auth_page(request, creating_account=False)
+
+
+@app.post("/login")
+async def annotator_login_submit(request: Request):
+    form = await request.form()
+    participant_id = str(form.get("participant_id", "")).strip()
+    password = str(form.get("password", ""))
+    account = _get_store().get_annotator_account(_participant_key(participant_id))
+    if account is None or not verify_password(
+        password, _annotator_password_config(account)
+    ):
+        return _auth_page(
             request,
-            "setup.html",
-            {
-                "error": "Identyfikator uczestnika jest wymagany. / Participant ID is required.",
-            },
+            creating_account=False,
+            error="Nieprawidłowy identyfikator lub hasło. / Invalid ID or password.",
+            status_code=400,
         )
-    return _start_annotation_session(request, participant_id.strip())
+    return _start_annotation_session(request, account)
+
+
+@app.get("/signup", response_class=HTMLResponse)
+async def annotator_signup_page(request: Request):
+    if _authenticated_annotator(request):
+        return RedirectResponse("/annotate")
+    return _auth_page(request, creating_account=True)
+
+
+@app.post("/signup")
+async def annotator_signup_submit(request: Request):
+    form = await request.form()
+    participant_id = str(form.get("participant_id", "")).strip()
+    password = str(form.get("password", ""))
+    confirmation = str(form.get("confirm_password", ""))
+    error = None
+    if not participant_id:
+        error = "Identyfikator uczestnika jest wymagany. / Participant ID is required."
+    elif len(participant_id) > _MAX_PARTICIPANT_ID_LENGTH:
+        error = (
+            f"Identyfikator może mieć maksymalnie {_MAX_PARTICIPANT_ID_LENGTH} znaków. / "
+            f"ID must contain at most {_MAX_PARTICIPANT_ID_LENGTH} characters."
+        )
+    elif password != confirmation:
+        error = "Hasła nie są zgodne. / Passwords do not match."
+    else:
+        try:
+            config = create_password_config(password)
+        except ValueError:
+            error = (
+                f"Hasło musi mieć co najmniej {MIN_PASSWORD_LENGTH} znaków. / "
+                f"Password must have at least {MIN_PASSWORD_LENGTH} characters."
+            )
+    if error:
+        return _auth_page(
+            request, creating_account=True, error=error, status_code=400
+        )
+    try:
+        _get_store().create_annotator_account(
+            _participant_key(participant_id),
+            participant_id,
+            config.iterations,
+            config.salt,
+            config.hash,
+        )
+    except sqlite3.IntegrityError:
+        return _auth_page(
+            request,
+            creating_account=True,
+            error="Konto o tym identyfikatorze już istnieje. / This ID already has an account.",
+            status_code=400,
+        )
+    account = _get_store().get_annotator_account(_participant_key(participant_id))
+    if account is None:
+        raise HTTPException(status_code=500, detail="Annotator account was not created")
+    return _start_annotation_session(request, account)
+
+
+@app.post("/logout")
+async def annotator_logout(request: Request):
+    account = _require_annotator(request)
+    session_id = str(account["session_id"])
+    store = _get_store()
+    store.clear_annotator_session(str(account["participant_key"]), session_id)
+    store.remove_session(session_id)
+    store.close_session(session_id)
+    resp = RedirectResponse("/login", status_code=303)
+    resp.delete_cookie("session_id")
+    resp.delete_cookie("participant_id")
+    return resp
 
 
 @app.get("/annotate", response_class=HTMLResponse)
 async def annotate_page(request: Request):
-    session_id = request.cookies.get("session_id")
+    account = _authenticated_annotator(request)
     store = _get_store()
-    if not session_id or not store.session_exists(session_id):
-        return RedirectResponse(url="/setup")
+    if account is None:
+        return RedirectResponse(url="/login")
     stats = store.get_stats()
     return templates.TemplateResponse(
         request,
         "annotate.html",
         {
             "stats": stats,
-            "participant_id": request.cookies.get("participant_id", "unknown"),
+            "participant_id": account["participant_id"],
             "show_reference": store.get_setting("show_reference", "true") == "true",
             "show_wer": store.get_setting("show_wer", "true") == "true",
         },
@@ -887,22 +1040,19 @@ async def annotate_page(request: Request):
 @app.post("/api/heartbeat")
 async def heartbeat(request: Request):
     """Keep-alive ping from the annotate page. Refreshes the active session."""
-    session_id = request.cookies.get("session_id")
-    if not session_id:
-        return JSONResponse({"ok": False})
-    participant_id = request.cookies.get("participant_id", "")
-    _get_store().upsert_session(session_id, participant_id)
+    account = _authenticated_annotator(request)
+    if account is None:
+        return JSONResponse({"ok": False}, status_code=401)
+    _get_store().upsert_session(
+        str(account["session_id"]), str(account["participant_id"])
+    )
     return JSONResponse({"ok": True})
 
 
 @app.get("/api/pair")
 async def get_next_pair(request: Request):
     """Atomically return and reserve the next pending pair, or {done: true}."""
-    session_id = request.cookies.get("session_id")
-    if not session_id:
-        raise HTTPException(
-            status_code=401, detail="No active session. Visit /setup first."
-        )
+    _require_annotator(request)
     store = _get_store()
     pair = store.get_and_reserve_pair(duration_s=_RESERVATION_SECONDS)
     if pair is None:
@@ -936,8 +1086,9 @@ def _cached_audio_wav(file_path: str) -> Path:
 
 
 @app.get("/audio/{pair_id}")
-async def serve_audio(pair_id: str):
+async def serve_audio(request: Request, pair_id: str):
     """Stream the audio for a given pair as WAV."""
+    _require_annotator(request)
     store = _get_store()
     audio_id = store.get_audio_id_for_pair(pair_id)
     if not audio_id:
@@ -962,15 +1113,9 @@ async def submit_annotation(
     strength: float = Form(default=5.0),
     derive_preference: bool = Form(default=True),
 ):
-    session_id = request.cookies.get("session_id")
-    if not session_id:
-        raise HTTPException(status_code=401, detail="No active session.")
+    account = _require_annotator(request)
+    session_id = str(account["session_id"])
     store = _get_store()
-    if not store.session_exists(session_id):
-        raise HTTPException(
-            status_code=401,
-            detail="Session expired. Please visit /setup to start a new session.",
-        )
 
     correction = correction_text.strip()
 
@@ -1017,15 +1162,9 @@ async def skip_pair(
     request: Request,
     pair_id: str = Form(...),
 ):
-    session_id = request.cookies.get("session_id")
-    if not session_id:
-        raise HTTPException(status_code=401, detail="No active session.")
+    account = _require_annotator(request)
+    session_id = str(account["session_id"])
     store = _get_store()
-    if not store.session_exists(session_id):
-        raise HTTPException(
-            status_code=401,
-            detail="Session expired. Please visit /setup to start a new session.",
-        )
     annotation = Annotation.new(
         session_id=session_id,
         pair_id=pair_id,
@@ -1041,13 +1180,10 @@ async def exclude_audio(
     audio_id: str = Form(...),
     reason: str = Form(default="noise"),
 ):
-    session_id = request.cookies.get("session_id")
+    account = _require_annotator(request)
+    session_id = str(account["session_id"])
     store = _get_store()
-    if not session_id or not store.session_exists(session_id):
-        raise HTTPException(status_code=401, detail="No active session.")
-    actor = request.cookies.get("participant_id", "").strip()
-    if not actor:
-        raise HTTPException(status_code=401, detail="Annotator identity is missing.")
+    actor = str(account["participant_id"])
     store.exclude_audio_file(audio_id, reason.strip() or "noise", actor=actor)
     return JSONResponse({"ok": True})
 

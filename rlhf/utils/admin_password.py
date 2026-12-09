@@ -67,14 +67,18 @@ def password_fingerprint(config: PasswordConfig | None) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def save_password_config(path: Path, password: str) -> None:
+def create_password_config(password: str) -> PasswordConfig:
     if len(password) < MIN_PASSWORD_LENGTH or not password.strip():
         raise ValueError(f"Password must contain at least {MIN_PASSWORD_LENGTH} characters")
     salt = os.urandom(32).hex()
-    config = PasswordConfig(
+    return PasswordConfig(
         ITERATIONS, salt,
         hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), ITERATIONS).hex(),
     )
+
+
+def save_password_config(path: Path, password: str) -> None:
+    config = create_password_config(password)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary: Path | None = None
     try:

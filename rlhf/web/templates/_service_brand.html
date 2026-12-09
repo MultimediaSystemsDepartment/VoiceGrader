@@ -9,18 +9,18 @@
   </div>
   {% endif %}
   <nav class="lang-switcher" aria-label="Language and services">
-    <a href="#" onclick="setLang('pl');return false;" id="lang-pl-link" class="lang-link lang-active">Wersja polska</a>
+    <a href="#" onclick="setLang('pl');return false;" id="lang-pl-link" class="lang-link">Wersja polska</a>
     <span class="lang-sep">|</span>
-    <a href="#" onclick="setLang('en');return false;" id="lang-en-link" class="lang-link">English version</a>
+    <a href="#" onclick="setLang('en');return false;" id="lang-en-link" class="lang-link lang-active">English version</a>
     <span class="lang-sep">|</span>
-    <a href="https://asr.rmp.caise.pl/" class="lang-link">Speech-to-text service</a>
+    <a href="{{ request.url.scheme }}://{{ request.url.hostname }}:8000/" class="lang-link">Speech-to-text service</a>
     {% if service_area != "tts" %}
     <span class="lang-sep">|</span>
-    <a href="https://ttscompare.rmp.caise.pl/" class="lang-link">Text-to-speech service</a>
+    <a href="/admin/tts" class="lang-link">Text-to-speech service</a>
     {% endif %}
     {% if service_area != "rlhf" %}
     <span class="lang-sep">|</span>
-    <a href="https://rlhf.rmp.caise.pl/" class="lang-link">ASR model fine-tuning service (RLHF)</a>
+    <a href="/" class="lang-link">ASR model fine-tuning service (RLHF)</a>
     {% endif %}
   </nav>
 </div>

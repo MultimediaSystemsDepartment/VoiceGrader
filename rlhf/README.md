@@ -130,16 +130,24 @@ The web UI (`web/app.py`, port 8080) is the main annotation interface.
 ### Annotator flow
 
 1. Open **http://localhost:8080** (or the host's IP if running remotely).
-2. Enter your participant ID on the setup page and click **Start Annotating**.
+2. Create an account with a participant ID and password, or sign in to an
+   existing account.
 3. Each trial shows an audio player, the reference transcript, and two competing hypotheses side by side.
 4. Pick **A**, **Equal**, or **B** — optionally rate confidence with the slider and type a correction — then click **Submit**.
 5. The next pair loads automatically. Close the tab at any time — all submitted annotations are already saved.
 
-### Annotation setup
+### Annotator accounts
 
-Showcase functionality is removed. `/` redirects to `/setup`, where annotators
-enter their own participant ID. `GET /setup` is read-only and remains suitable
-for probes without cookies. Sessions are created only by `POST /setup`.
+`/` redirects unauthenticated annotators to `/login`. Open local registration
+is available at `/signup`; this framework template does not require email
+delivery, invitations, or an approval policy. Framework adopters can replace
+that policy for their deployment.
+
+Annotator passwords use the same salted PBKDF2-HMAC-SHA256 format as the
+administrator password. Only the iteration count, salt, and password hash are
+stored in `feedback.sqlite`. A successful sign-in creates one active session
+for the account; signing in again replaces the previous session. `/setup`
+remains only as a compatibility redirect to `/login`.
 
 ### Admin panel
 

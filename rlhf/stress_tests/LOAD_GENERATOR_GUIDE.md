@@ -60,7 +60,7 @@ chmod 600 remote.env
 nano remote.env
 . ./remote.env
 mkdir -p "$STRESS_LOG_ROOT"
-curl --fail --show-error "$TARGET_URL/setup" >/dev/null
+curl --fail --show-error "$TARGET_URL/login" >/dev/null
 curl --fail --show-error "$TARGET_URL/api/stats"
 docker pull "$K6_IMAGE"
 docker run --rm "$K6_IMAGE" version

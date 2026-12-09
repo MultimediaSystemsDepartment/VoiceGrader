@@ -366,9 +366,9 @@ def test_diagnostics_page_has_language_and_pending_feedback() -> None:
     assert '{% include "_service_brand.html" %}' in template
     assert 'id="lang-pl-link"' in service_header
     assert 'id="lang-en-link"' in service_header
-    assert "https://asr.rmp.caise.pl/" in service_header
-    assert "https://ttscompare.rmp.caise.pl/" in service_header
-    assert "https://rlhf.rmp.caise.pl/" in service_header
+    assert "{{ request.url.hostname }}:8000/" in service_header
+    assert 'href="/admin/tts"' in service_header
+    assert 'href="/"' in service_header
     assert "Waiting for collector acknowledgement" in template
     assert "diagnostics-command-form" in template
     assert "last_request_id" in app_source

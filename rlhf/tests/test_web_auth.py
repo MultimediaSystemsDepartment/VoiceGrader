@@ -9,7 +9,12 @@ from fastapi.testclient import TestClient
 
 import web.app as web_app
 from tests.conftest import make_audio, make_pair
-from utils.admin_password import load_password_config, save_password_config, verify_password
+from utils.admin_password import (
+    PasswordConfig,
+    load_password_config,
+    save_password_config,
+    verify_password,
+)
 
 
 @pytest.fixture()
@@ -125,24 +130,37 @@ def test_gui_cancel_preserves_committed_audio_even_with_stale_stage_marker(
     assert store.count_audio_files() == 1
 
 
-def test_setup_probes_are_read_only_and_annotations_keep_participant_identity(client, store):
+def test_signup_stores_hashed_password_and_annotations_keep_account_identity(client, store):
     for _ in range(12):
-        response = client.get("/setup", follow_redirects=False)
+        response = client.get("/signup", follow_redirects=False)
         assert response.status_code == 200
         assert "set-cookie" not in response.headers
     assert store.count_active_sessions(timeout_s=120) == 0
-    assert client.post("/setup", data={"participant_id": "  "}).url.path == "/setup"
+    assert client.post("/signup", data={
+        "participant_id": "  ", "password": "password", "confirm_password": "password",
+    }).status_code == 400
     pair = make_pair(store, make_audio(store).id)
-    assert client.post("/setup", data={"participant_id": "Alice"}).url.path == "/annotate"
-    assert client.cookies["participant_id"] == "Alice"
+    response = client.post("/signup", data={
+        "participant_id": "Alice", "password": "safe password", "confirm_password": "safe password",
+    })
+    assert response.url.path == "/annotate"
+    assert client.cookies.get("session_id")
+    assert not client.cookies.get("participant_id")
+    account = store.get_annotator_account("alice")
+    assert account is not None
+    assert "safe password" not in repr(account)
+    assert verify_password("safe password", PasswordConfig(
+        account["password_iterations"], account["password_salt"], account["password_hash"],
+    ))
     assert client.post("/api/submit", data={"pair_id": pair.id, "preference": "a"}).status_code == 200
     assert store.count_human_annotations() == 1
     assert client.get("/admin/corpora", follow_redirects=False).status_code == 307
 
 
 def test_bootstrap_login_is_required_and_wrong_passwords_do_not_create_sessions(client, store):
-    assert client.get("/").url.path == "/setup"
-    assert client.get("/annotate").url.path == "/setup"
+    assert client.get("/").url.path == "/login"
+    assert client.get("/annotate").url.path == "/login"
+    assert client.get("/setup").url.path == "/login"
     login_page = client.get("/admin/login")
     assert login_page.status_code == 200
     assert "change-me" not in login_page.text
@@ -208,10 +226,40 @@ def test_annotation_capacity_gate_still_reports_error_without_creating_session(c
     store.set_setting("max_concurrent_sessions", "1")
     existing = make_session(store, "Existing")
     store.upsert_session(existing.id, "Existing")
-    response = client.post("/setup", data={"participant_id": "Another"})
+    response = client.post("/signup", data={
+        "participant_id": "Another", "password": "password", "confirm_password": "password",
+    })
     assert response.status_code == 200
     assert "Server is at capacity (1/1 active annotators)." in response.text
     assert not client.cookies.get("session_id")
+
+
+def test_annotator_login_logout_and_single_session_replacement(client, store):
+    credentials = {
+        "participant_id": "Alice",
+        "password": "safe password",
+        "confirm_password": "safe password",
+    }
+    assert client.post("/signup", data=credentials).url.path == "/annotate"
+    first_session = client.cookies["session_id"]
+
+    second = TestClient(web_app.app)
+    failed = second.post("/login", data={
+        "participant_id": "Alice", "password": "wrong password",
+    })
+    assert failed.status_code == 400
+    assert "Invalid ID or password" in failed.text
+    assert not second.cookies.get("session_id")
+
+    assert second.post("/login", data={
+        "participant_id": "ALICE", "password": "safe password",
+    }).url.path == "/annotate"
+    second_session = second.cookies["session_id"]
+    assert second_session != first_session
+    assert client.get("/annotate").url.path == "/login"
+    assert second.post("/logout").url.path == "/login"
+    assert not second.cookies.get("session_id")
+    assert store.get_annotator_account("alice")["session_id"] is None
 
 
 @pytest.mark.parametrize("current,new,confirmation", [

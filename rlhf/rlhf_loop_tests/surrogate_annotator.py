@@ -4,6 +4,7 @@ import argparse
 import http.cookiejar
 import json
 import random
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass
@@ -51,6 +52,7 @@ class SurrogateAnnotator:
         error_rate: float = 0.0,
         seed: int = 42,
         rng_offset: int = 0,
+        password: str = "surrogate-password",
     ) -> None:
         if not 0.0 <= error_rate <= 1.0:
             raise ValueError("error_rate must be between 0 and 1")
@@ -61,6 +63,7 @@ class SurrogateAnnotator:
         self.submit_gt_correction = submit_gt_correction
         self.timeout = timeout
         self.error_rate = error_rate
+        self.password = password
         self.rng = random.Random(seed)
         for _ in range(rng_offset):
             self.rng.random()
@@ -70,7 +73,24 @@ class SurrogateAnnotator:
         )
 
     def open_session(self) -> None:
-        self._request("/setup", {"participant_id": self.participant_id}, expect_json=False)
+        credentials = {
+            "participant_id": self.participant_id,
+            "password": self.password,
+            "confirm_password": self.password,
+        }
+        try:
+            self._request("/signup", credentials, expect_json=False)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 400:
+                raise
+            self._request(
+                "/login",
+                {
+                    "participant_id": self.participant_id,
+                    "password": self.password,
+                },
+                expect_json=False,
+            )
 
     def annotate(self, budget: int, output_jsonl: Path) -> list[dict]:
         self.open_session()
@@ -158,6 +178,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Submit deterministic GT annotations")
     parser.add_argument("--base-url", default="http://localhost:8080")
     parser.add_argument("--participant-id", default="surrogate-gt")
+    parser.add_argument("--password", default="surrogate-password")
     parser.add_argument("--budget", type=int, required=True)
     parser.add_argument("--tie-threshold", type=float, default=0.05)
     parser.add_argument("--missing-gt", choices=("error", "skip"), default="error")
@@ -174,6 +195,7 @@ def main() -> None:
         submit_gt_correction=not args.no_correction,
         error_rate=args.error_rate,
         seed=args.seed,
+        password=args.password,
     )
     records = annotator.annotate(args.budget, args.output)
     print(f"Submitted {len(records)} annotations to {args.base_url}")

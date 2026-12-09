@@ -302,9 +302,9 @@ def _assert_docker() -> None:
 def _preflight(base_url: str, min_pending_pairs: int = 1) -> dict:
     target = base_url.rstrip("/")
     try:
-        with urllib.request.urlopen(f"{target}/setup", timeout=10) as response:
+        with urllib.request.urlopen(f"{target}/login", timeout=10) as response:
             if response.status != 200:
-                raise RuntimeError(f"GET /setup returned HTTP {response.status}")
+                raise RuntimeError(f"GET /login returned HTTP {response.status}")
         with urllib.request.urlopen(f"{target}/api/stats", timeout=10) as response:
             stats = json.loads(response.read())
     except Exception as exc:

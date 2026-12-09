@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pl" data-lang="pl">
+<html lang="en" data-lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -21,6 +21,11 @@
       <span class="lang-en">Annotator:</span>
       <strong>{{ participant_id }}</strong>
     </span>
+    <form method="POST" action="/logout">
+      <button type="submit" class="btn-link">
+        <span class="lang-pl">Wyloguj</span><span class="lang-en">Sign out</span>
+      </button>
+    </form>
   </div>
   <div class="header-logos">
     <img src="/static/logo-caise.svg" alt="CAISE" class="logo-caise">
@@ -215,7 +220,7 @@ async function loadNextPair(showLoading = true) {
   try {
     const resp = await fetch("/api/pair");
     if (!resp.ok) {
-      if (resp.status === 401) { window.location = "/setup"; return; }
+      if (resp.status === 401) { window.location = "/login"; return; }
       throw new Error("HTTP " + resp.status);
     }
     data = await resp.json();

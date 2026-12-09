@@ -6,7 +6,7 @@ A dictionary of blingual scripts for the application.
 
 __STRING_TABLE = {
     'service_name': {
-        'pl': 'Usługa automatycznej transkrypcji mowy na tekst',
+        'pl': 'Speech-to-text service',
         'en': 'Speech-to-text service',
     },
     'affiliation': {

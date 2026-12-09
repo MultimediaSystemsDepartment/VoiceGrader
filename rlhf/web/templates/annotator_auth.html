@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en" data-lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ASR model fine-tuning service (RLHF) &mdash; {{ "Create account" if creating_account else "Sign in" }}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/i18n.js"></script>
+</head>
+<body>
+<header class="site-header">
+  {% set service_area = "rlhf" %}
+  {% set page_title_pl = "Konto adnotatora" %}
+  {% set page_title_en = "Annotator account" %}
+  {% include "_service_brand.html" %}
+  <div class="header-middle"></div>
+  <div class="header-logos">
+    <img src="/static/logo-caise.svg" alt="CAISE" class="logo-caise">
+    <img src="/static/logo-admedvoice.png" alt="ADMEDVOICE" class="logo-admedvoice">
+  </div>
+</header>
+
+<main>
+  <section class="card setup-card">
+    <h1>
+      {% if creating_account %}
+      <span class="lang-pl">Utwórz konto adnotatora</span>
+      <span class="lang-en">Create annotator account</span>
+      {% else %}
+      <span class="lang-pl">Zaloguj się jako adnotator</span>
+      <span class="lang-en">Sign in as annotator</span>
+      {% endif %}
+    </h1>
+    {% if error %}<p class="error-msg">{{ error }}</p>{% endif %}
+    <form method="POST" action="{{ '/signup' if creating_account else '/login' }}">
+      <label for="participant_id">
+        <span class="lang-pl">Identyfikator uczestnika</span>
+        <span class="lang-en">Participant ID</span>
+      </label>
+      <input type="text" id="participant_id" name="participant_id"
+             maxlength="{{ max_participant_id_length }}" autocomplete="username"
+             required autofocus>
+      <label for="password">
+        <span class="lang-pl">Hasło</span>
+        <span class="lang-en">Password</span>
+      </label>
+      <input type="password" id="password" name="password"
+             minlength="{{ min_password_length }}"
+             autocomplete="{{ 'new-password' if creating_account else 'current-password' }}"
+             required>
+      {% if creating_account %}
+      <label for="confirm_password">
+        <span class="lang-pl">Powtórz hasło</span>
+        <span class="lang-en">Confirm password</span>
+      </label>
+      <input type="password" id="confirm_password" name="confirm_password"
+             minlength="{{ min_password_length }}" autocomplete="new-password" required>
+      {% endif %}
+      <button type="submit" class="btn-primary">
+        {% if creating_account %}
+        <span class="lang-pl">Utwórz konto</span><span class="lang-en">Create account</span>
+        {% else %}
+        <span class="lang-pl">Zaloguj</span><span class="lang-en">Sign in</span>
+        {% endif %}
+      </button>
+    </form>
+    <p class="info-note">
+      {% if creating_account %}
+      <a href="/login"><span class="lang-pl">Mam już konto</span><span class="lang-en">I already have an account</span></a>
+      {% else %}
+      <a href="/signup"><span class="lang-pl">Utwórz konto</span><span class="lang-en">Create an account</span></a>
+      {% endif %}
+      &middot;
+      <a href="/admin/login"><span class="lang-pl">Panel administratora</span><span class="lang-en">Administrator sign-in</span></a>
+    </p>
+  </section>
+</main>
+</body>
+</html>

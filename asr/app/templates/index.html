@@ -283,11 +283,11 @@
             <!--<p>{{ t.affiliation }}</p>
             <p>{{ t.admed_caise | safe }}</p>-->
             <p>
-                <a href=" /?lang=pl">Wersja polska</a> |
+                <a href="/?lang=pl">Wersja polska</a> |
                 <a href="/?lang=en">English version</a>
                 |
-                <a href="https://ttscompare.rmp.caise.pl/">{{ t.tts_link }}</a> |
-                <a href="https://rlhf.rmp.caise.pl/">{{ t.rlhf_link }}</a>
+                <a href="{{ request.url.scheme }}://{{ request.url.hostname }}:8080/admin/tts">{{ t.tts_link }}</a> |
+                <a href="{{ request.url.scheme }}://{{ request.url.hostname }}:8080/">{{ t.rlhf_link }}</a>
             </p>
         </div>
         <div style="display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; line-height: 0;">
@@ -1276,7 +1276,7 @@
         // Send the transcribed text to TTS compare
         function openTTSCompare() {
             const url = new URL(
-                "https://ttscompare.rmp.caise.pl/"
+                "{{ request.url.scheme }}://{{ request.url.hostname }}:8080/admin/tts"
             );
             url.searchParams.set("text", document.getElementById('asr-rec').value);
             // url.searchParams.set("voice", "Arek.wav");

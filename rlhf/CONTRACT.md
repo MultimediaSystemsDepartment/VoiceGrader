@@ -32,7 +32,7 @@ All PKs are `TEXT UUID4` generated in Python (`uuid.uuid4()`). Auto-increment in
 
 - Normal deployments require password-backed admin sessions.
 - Showcase mode is removed. Admin pages/actions always require an admin session;
-  annotators retain their supplied participant identities.
+  annotators authenticate with accounts keyed by their participant identities.
 - New installations use the public bootstrap password `change-me` only while
   no password configuration exists. Change it before access beyond localhost.
   Malformed or unreadable configuration fails closed, never restoring the default.
@@ -41,9 +41,12 @@ All PKs are `TEXT UUID4` generated in Python (`uuid.uuid4()`). Auto-increment in
   runtime file across restarts/rebuilds; never commit credential configuration.
 - Password changes/reset invalidate existing admin sessions. Web changes require
   the current password. Local recovery uses the shared password utility.
-- `GET /setup` must remain read-only and return a page without requiring
-  cookies, so deployment probes cannot create sessions or enter redirect loops.
-  Annotation sessions start through `POST /setup`.
+- Annotator account passwords use the same salted PBKDF2-HMAC-SHA256 format and
+  are stored in the feedback database. Plaintext passwords are never persisted.
+  One active annotation session is allowed per account; a later sign-in replaces
+  the previous session.
+- `GET /login` and `GET /signup` remain read-only so deployment probes cannot
+  create accounts or sessions. `/setup` is a compatibility redirect to `/login`.
 
 ---
 

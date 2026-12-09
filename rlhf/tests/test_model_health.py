@@ -47,6 +47,7 @@ def test_existing_001_database_upgrades_once(tmp_path: Path) -> None:
         ("008_tts_campaigns.sql",),
         ("009_corpus_purpose.sql",),
         ("010_audio_quality.sql",),
+        ("011_annotator_accounts.sql",),
     ]
     assert {
         "canary_sets",
@@ -96,6 +97,7 @@ def test_legacy_inline_columns_upgrade_once(tmp_path: Path) -> None:
         ("008_tts_campaigns.sql",),
         ("009_corpus_purpose.sql",),
         ("010_audio_quality.sql",),
+        ("011_annotator_accounts.sql",),
     ]
     assert audio == (1, 1, "AK")
 

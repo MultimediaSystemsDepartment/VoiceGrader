@@ -46,7 +46,7 @@
   };
 
   function getLang() {
-    return document.documentElement.getAttribute('data-lang') || 'pl';
+    return document.documentElement.getAttribute('data-lang') || 'en';
   }
 
   function applyLang(lang) {
@@ -69,10 +69,10 @@
     return (dict[key] != null) ? dict[key] : ((T['en'][key] != null) ? T['en'][key] : key);
   };
 
-  /* Init — restore saved preference, fall back to Polish */
+  /* Init — restore saved preference, fall back to English */
   var saved = null;
   try { saved = localStorage.getItem('caise_lang'); } catch (_) {}
-  var init = (saved === 'pl' || saved === 'en') ? saved : 'pl';
+  var init = (saved === 'pl' || saved === 'en') ? saved : 'en';
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function () { applyLang(init); });

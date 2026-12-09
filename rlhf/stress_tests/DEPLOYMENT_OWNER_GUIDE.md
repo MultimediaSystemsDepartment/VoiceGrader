@@ -47,7 +47,7 @@ Check the public endpoints without reserving a pair:
 
 ```bash
 export TARGET_URL="https://deployment.example.com"
-curl --fail --show-error "$TARGET_URL/setup" >/dev/null
+curl --fail --show-error "$TARGET_URL/login" >/dev/null
 curl --fail --show-error "$TARGET_URL/api/stats"
 ```
 

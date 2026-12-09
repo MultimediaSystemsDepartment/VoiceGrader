@@ -127,7 +127,8 @@ class FeedbackStore:
                     self._migrate_catalogue(conn, migration)
                     continue
                 if migration.name in {
-                    "008_tts_campaigns.sql", "009_corpus_purpose.sql", "010_audio_quality.sql",
+                    "008_tts_campaigns.sql", "009_corpus_purpose.sql",
+                    "010_audio_quality.sql", "011_annotator_accounts.sql",
                 }:
                     self._migrate_atomic(conn, migration)
                     continue
@@ -3079,6 +3080,81 @@ class FeedbackStore:
                        updated_at = excluded.updated_at""",
                 (key, value),
             )
+
+    # -- Annotator accounts -----------------------------------------------------
+
+    def create_annotator_account(
+        self,
+        participant_key: str,
+        participant_id: str,
+        password_iterations: int,
+        password_salt: str,
+        password_hash: str,
+    ) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                """INSERT INTO annotator_accounts
+                       (participant_key, participant_id, password_iterations,
+                        password_salt, password_hash)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (
+                    participant_key,
+                    participant_id,
+                    password_iterations,
+                    password_salt,
+                    password_hash,
+                ),
+            )
+
+    def get_annotator_account(self, participant_key: str) -> Optional[Dict]:
+        with self._conn() as conn:
+            row = conn.execute(
+                """SELECT participant_key, participant_id, password_iterations,
+                          password_salt, password_hash, session_id,
+                          session_password_fingerprint, created_at
+                   FROM annotator_accounts
+                   WHERE participant_key = ?""",
+                (participant_key,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def get_annotator_account_by_session(self, session_id: str) -> Optional[Dict]:
+        with self._conn() as conn:
+            row = conn.execute(
+                """SELECT participant_key, participant_id, password_iterations,
+                          password_salt, password_hash, session_id,
+                          session_password_fingerprint, created_at
+                   FROM annotator_accounts
+                   WHERE session_id = ?""",
+                (session_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def set_annotator_session(
+        self,
+        participant_key: str,
+        session_id: str,
+        password_fingerprint: str,
+    ) -> None:
+        with self._conn() as conn:
+            cursor = conn.execute(
+                """UPDATE annotator_accounts
+                   SET session_id = ?, session_password_fingerprint = ?
+                   WHERE participant_key = ?""",
+                (session_id, password_fingerprint, participant_key),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("Annotator account not found")
+
+    def clear_annotator_session(self, participant_key: str, session_id: str) -> bool:
+        with self._conn() as conn:
+            cursor = conn.execute(
+                """UPDATE annotator_accounts
+                   SET session_id = NULL, session_password_fingerprint = NULL
+                   WHERE participant_key = ? AND session_id = ?""",
+                (participant_key, session_id),
+            )
+        return cursor.rowcount == 1
 
     # -- Active session tracking (heartbeat for concurrent session cap) ---------
 

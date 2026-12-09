@@ -62,7 +62,7 @@ class ArmWebServer:
                     )
                 try:
                     with urllib.request.urlopen(
-                        f"{self.base_url}/setup", timeout=1.0
+                        f"{self.base_url}/login", timeout=1.0
                     ) as response:
                         if response.status == 200:
                             return self.base_url
