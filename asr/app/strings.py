@@ -298,12 +298,12 @@ __STRING_TABLE = {
         'The service does not store uploaded recordings or recognized texts.',
     },
     'tts_link': {
-        'pl': 'Porównywarka syntezy mowy',
-        'en': 'Speech synthesis comparison',
+        'pl': 'Text-to-speech service',
+        'en': 'Text-to-speech service',
     },
     'rlhf_link': {
-        'pl': 'Dostrajanie modelu ASR (RLHF)',
-        'en': 'Fine-tuning the ASR model (RLHF)',
+        'pl': 'ASR model fine-tuning service (RLHF)',
+        'en': 'ASR model fine-tuning service (RLHF)',
     },
     'invalid_audio': {
         'pl': 'Nieprawidłowy plik dźwiękowy.',

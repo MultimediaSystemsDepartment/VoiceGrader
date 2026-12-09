@@ -3,7 +3,7 @@
 
 <head>
     <meta charset="UTF-8">
-    <title>CAISE-ASR - {{ t.service_name }}</title>
+    <title>{{ t.service_name }}</title>
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@1/css/pico.min.css">
     <script src="https://unpkg.com/htmx.org@1.9.10"></script>
@@ -279,14 +279,14 @@
     <!-- Header - name and logos -->
     <header style="display: flex; justify-content: space-between; align-items: center; gap: 2rem;">
         <div style="flex: 1;">
-            <h1>CAISE-ASR<br>{{ t.service_name }}</h1>
+            <h1>{{ t.service_name }}</h1>
             <!--<p>{{ t.affiliation }}</p>
             <p>{{ t.admed_caise | safe }}</p>-->
             <p>
                 <a href=" /?lang=pl">Wersja polska</a> |
                 <a href="/?lang=en">English version</a>
-                || VoiceMed:
-                <a href="https://ttscompare.rmp.caise.pl">{{ t.tts_link }}</a> |
+                |
+                <a href="https://ttscompare.rmp.caise.pl/">{{ t.tts_link }}</a> |
                 <a href="https://rlhf.rmp.caise.pl/">{{ t.rlhf_link }}</a>
             </p>
         </div>

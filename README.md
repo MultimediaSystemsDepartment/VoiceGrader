@@ -200,6 +200,17 @@ The root [requirements.txt](requirements.txt) is a provisional web dependency
 entry point only; it does not install PyTorch/torchaudio or the full service
 stack. Use Compose for deployment.
 
+## Licensing
+
+The original VoiceGrader source code is licensed under Apache-2.0. External
+software and model weights retain their own licenses, which may restrict
+commercial use. In particular, XTTS-v2 model weights and their outputs are
+licensed for non-commercial use, the current Piper project is GPL-3.0-or-later,
+and n8n uses a fair-code Sustainable Use License rather than an OSI-approved
+open-source license. See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the component table and
+deployment considerations.
+
 With the relevant Python development dependencies installed:
 
 ```powershell

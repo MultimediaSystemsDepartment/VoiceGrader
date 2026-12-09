@@ -3,25 +3,17 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CAISE-ASR &mdash; Sesja adnotacji / Annotation Session</title>
+  <title>ASR model fine-tuning service (RLHF) &mdash; Annotation Session</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/i18n.js"></script>
 </head>
 <body>
 
 <header class="site-header">
-  <div class="header-brand">
-    <div class="header-title">CAISE-ASR</div>
-    <div class="header-subtitle">
-      <span class="lang-pl">Interfejs dostrajania modelu ASR (RLHF)</span>
-      <span class="lang-en">ASR model fine-tuning interface (RLHF)</span>
-    </div>
-    <nav class="lang-switcher">
-      <a href="#" onclick="setLang('pl');return false;" id="lang-pl-link" class="lang-link lang-active">Wersja polska</a>
-      <span class="lang-sep">|</span>
-      <a href="#" onclick="setLang('en');return false;" id="lang-en-link" class="lang-link">English version</a>
-    </nav>
-  </div>
+  {% set service_area = "rlhf" %}
+  {% set page_title_pl = "Sesja adnotacji" %}
+  {% set page_title_en = "Annotation session" %}
+  {% include "_service_brand.html" %}
   <div class="header-middle"></div>
   <div class="header-logos">
     <img src="/static/logo-caise.svg" alt="CAISE" class="logo-caise">
@@ -34,7 +26,7 @@
       {% if error %}
       <div class="error-msg">{{ error }}</div>
       {% endif %}
-      <h1>CAISE-ASR</h1>
+      <h1>ASR model fine-tuning service (RLHF)</h1>
       <p class="subtitle">
         <span class="lang-pl">Wpisz swoje dane, aby rozpocząć sesję adnotacji.</span>
         <span class="lang-en">Enter your details to start a new annotation session.</span>

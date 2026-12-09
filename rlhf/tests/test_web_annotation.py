@@ -359,13 +359,34 @@ def test_diagnostics_page_has_language_and_pending_feedback() -> None:
     template = (ROOT / "web" / "templates" / "diagnostics.html").read_text(
         encoding="utf-8"
     )
+    service_header = (
+        ROOT / "web" / "templates" / "_service_brand.html"
+    ).read_text(encoding="utf-8")
 
-    assert 'id="lang-pl-link"' in template
-    assert 'id="lang-en-link"' in template
+    assert '{% include "_service_brand.html" %}' in template
+    assert 'id="lang-pl-link"' in service_header
+    assert 'id="lang-en-link"' in service_header
+    assert "https://asr.rmp.caise.pl/" in service_header
+    assert "https://ttscompare.rmp.caise.pl/" in service_header
+    assert "https://rlhf.rmp.caise.pl/" in service_header
     assert "Waiting for collector acknowledgement" in template
     assert "diagnostics-command-form" in template
     assert "last_request_id" in app_source
     assert "_diagnostics_pending_action" in app_source
+
+
+def test_tts_header_uses_function_based_service_name() -> None:
+    template = (ROOT / "web" / "templates" / "tts_campaigns.html").read_text(
+        encoding="utf-8"
+    )
+    service_header = (
+        ROOT / "web" / "templates" / "_service_brand.html"
+    ).read_text(encoding="utf-8")
+
+    assert '{% set service_area = "tts" %}' in template
+    assert "<title>Text-to-speech service" in template
+    assert "Text-to-speech service" in service_header
+    assert "ASR model fine-tuning service (RLHF)" in service_header
 
 
 def test_annotation_audit_is_mute_only_and_uses_stored_rewards() -> None:

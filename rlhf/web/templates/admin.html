@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CAISE-ASR &mdash; Admin</title>
+  <title>ASR model fine-tuning service (RLHF) &mdash; Administration</title>
   <link rel="stylesheet" href="/static/style.css?v=20260802-1">
   <script src="/static/i18n.js"></script>
   <meta http-equiv="refresh" content="30">
@@ -11,18 +11,10 @@
 <body>
 
 <header class="site-header">
-  <div class="header-brand">
-    <div class="header-title">CAISE-ASR</div>
-    <div class="header-subtitle">
-      <span class="lang-pl">Panel administracyjny</span>
-      <span class="lang-en">Administration Panel</span>
-    </div>
-    <nav class="lang-switcher">
-      <a href="#" onclick="setLang('pl');return false;" id="lang-pl-link" class="lang-link lang-active">Wersja polska</a>
-      <span class="lang-sep">|</span>
-      <a href="#" onclick="setLang('en');return false;" id="lang-en-link" class="lang-link">English version</a>
-    </nav>
-  </div>
+  {% set service_area = "rlhf" %}
+  {% set page_title_pl = "Panel administracyjny" %}
+  {% set page_title_en = "Administration panel" %}
+  {% include "_service_brand.html" %}
   <div class="header-middle">
     <span class="stats-bar" id="auto-refresh-note">
       <span class="lang-pl">Odświeżanie co 30 s</span>

@@ -65,6 +65,7 @@ html[data-lang="en"] .lang-pl { display: none; }
   flex-direction: column;
   gap: 0.05rem;
   flex-shrink: 0;
+  min-width: 0;
 }
 .header-title {
   font-size: 1.2rem;
@@ -84,6 +85,7 @@ html[data-lang="en"] .lang-pl { display: none; }
   margin-top: 0.1rem;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.2rem;
 }
 .lang-link {

@@ -2,21 +2,16 @@
 <html lang="pl" data-lang="pl">
 <head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CAISE-ASR — TTS Augmentation</title>
+  <title>Text-to-speech service — TTS Augmentation</title>
   <link rel="stylesheet" href="/static/style.css?v=20261123-tts-review">
   <script src="/static/i18n.js"></script>
 </head>
 <body>
 <header class="site-header">
-  <div class="header-brand">
-    <div class="header-title">CAISE-ASR</div>
-    <div class="header-subtitle"><span class="lang-pl">Augmentacja TTS</span><span class="lang-en">TTS Augmentation</span></div>
-    <nav class="lang-switcher">
-      <a href="#" onclick="setLang('pl');return false;" id="lang-pl-link" class="lang-link lang-active">Wersja polska</a>
-      <span class="lang-sep">|</span>
-      <a href="#" onclick="setLang('en');return false;" id="lang-en-link" class="lang-link">English version</a>
-    </nav>
-  </div>
+  {% set service_area = "tts" %}
+  {% set page_title_pl = "Augmentacja TTS" %}
+  {% set page_title_en = "TTS Augmentation" %}
+  {% include "_service_brand.html" %}
   <div class="header-middle">{% set admin_nav_active = "tts" %}{% include "_admin_nav.html" %}</div>
   <div class="header-logos"><img src="/static/logo-caise.svg" alt="CAISE" class="logo-caise"><img src="/static/logo-admedvoice.png" alt="ADMEDVOICE" class="logo-admedvoice"></div>
 </header>

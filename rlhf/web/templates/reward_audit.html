@@ -4,21 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="refresh" content="15">
-  <title>CAISE-ASR &mdash; Reward Audit</title>
+  <title>ASR model fine-tuning service (RLHF) &mdash; Reward Audit</title>
   <link rel="stylesheet" href="/static/style.css?v=20260801-8">
   <script src="/static/i18n.js"></script>
 </head>
 <body>
 <header class="site-header">
-  <div class="header-brand">
-    <div class="header-title">CAISE-ASR</div>
-    <div class="header-subtitle"><span class="lang-pl">Audyt modelu nagrody</span><span class="lang-en">Reward Audit</span></div>
-    <nav class="lang-switcher">
-      <a href="#" onclick="setLang('pl');return false;" id="lang-pl-link" class="lang-link lang-active">Wersja polska</a>
-      <span class="lang-sep">|</span>
-      <a href="#" onclick="setLang('en');return false;" id="lang-en-link" class="lang-link">English version</a>
-    </nav>
-  </div>
+  {% set service_area = "rlhf" %}
+  {% set page_title_pl = "Audyt modelu nagrody" %}
+  {% set page_title_en = "Reward audit" %}
+  {% include "_service_brand.html" %}
   <div class="header-middle">
     {% set admin_nav_active = "reward-audit" %}
     {% include "_admin_nav.html" %}

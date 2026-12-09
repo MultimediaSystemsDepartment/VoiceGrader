@@ -3,25 +3,17 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CAISE-ASR &mdash; Admin</title>
+  <title>ASR model fine-tuning service (RLHF) &mdash; Administration</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/i18n.js"></script>
 </head>
 <body>
 
 <header class="site-header">
-  <div class="header-brand">
-    <div class="header-title">CAISE-ASR</div>
-    <div class="header-subtitle">
-      <span class="lang-pl">Panel administracyjny</span>
-      <span class="lang-en">Administration Panel</span>
-    </div>
-    <nav class="lang-switcher">
-      <a href="#" onclick="setLang('pl');return false;" id="lang-pl-link" class="lang-link lang-active">Wersja polska</a>
-      <span class="lang-sep">|</span>
-      <a href="#" onclick="setLang('en');return false;" id="lang-en-link" class="lang-link">English version</a>
-    </nav>
-  </div>
+  {% set service_area = "rlhf" %}
+  {% set page_title_pl = "Panel administracyjny" %}
+  {% set page_title_en = "Administration panel" %}
+  {% include "_service_brand.html" %}
   <div class="header-middle">{% if changing_password %}{% set admin_nav_active = "password" %}{% include "_admin_nav.html" %}{% endif %}</div>
   <div class="header-logos">
     <img src="/static/logo-caise.svg" alt="CAISE" class="logo-caise">

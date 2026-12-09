@@ -1,0 +1,26 @@
+<div class="header-brand">
+  <div class="header-title">
+    {% if service_area == "tts" %}Text-to-speech service{% else %}ASR model fine-tuning service (RLHF){% endif %}
+  </div>
+  {% if page_title_pl or page_title_en %}
+  <div class="header-subtitle">
+    <span class="lang-pl">{{ page_title_pl }}</span>
+    <span class="lang-en">{{ page_title_en }}</span>
+  </div>
+  {% endif %}
+  <nav class="lang-switcher" aria-label="Language and services">
+    <a href="#" onclick="setLang('pl');return false;" id="lang-pl-link" class="lang-link lang-active">Wersja polska</a>
+    <span class="lang-sep">|</span>
+    <a href="#" onclick="setLang('en');return false;" id="lang-en-link" class="lang-link">English version</a>
+    <span class="lang-sep">|</span>
+    <a href="https://asr.rmp.caise.pl/" class="lang-link">Speech-to-text service</a>
+    {% if service_area != "tts" %}
+    <span class="lang-sep">|</span>
+    <a href="https://ttscompare.rmp.caise.pl/" class="lang-link">Text-to-speech service</a>
+    {% endif %}
+    {% if service_area != "rlhf" %}
+    <span class="lang-sep">|</span>
+    <a href="https://rlhf.rmp.caise.pl/" class="lang-link">ASR model fine-tuning service (RLHF)</a>
+    {% endif %}
+  </nav>
+</div>
