@@ -12,7 +12,11 @@ from inference.decoding_strategies import BEAM_5
 from inference.hypothesis_generator import HypothesisGenerator, _clip_generation_seed
 from paths import PathsConfig
 from rlhf.config import RLHFConfig
-from rlhf.trainer import WhisperRLHFTrainer, _scaled_optimizer_step
+from rlhf.trainer import (
+    WhisperRLHFTrainer,
+    _compute_logps_from_logits,
+    _scaled_optimizer_step,
+)
 from run_generate_pairs import _generate_nbest, _load_audio_ids
 
 
@@ -69,6 +73,59 @@ def test_training_collators_preserve_model_specific_features(monkeypatch, mel_bi
         result = collator(processor, RLHFConfig())(batch)
         assert result["input_features"].shape == (1, mel_bins, 3000)
         assert result["input_features"] is features
+
+
+def test_training_collators_remove_whisper_decoder_start_token(monkeypatch) -> None:
+    from rlhf.dataset import WhisperRLHFCollator
+    from rlhf.sft_trainer import _SFTCollator
+
+    class Tokenizer:
+        pad_token_id = 0
+        prefix_tokens = [1, 2, 3]
+
+        def __call__(self, texts, **kwargs):
+            return SimpleNamespace(
+                input_ids=torch.tensor([[1, 2, 3, 5, 0]] * len(texts))
+            )
+
+    processor = SimpleNamespace(
+        feature_extractor=lambda *args, **kwargs: SimpleNamespace(
+            input_features=torch.zeros((1, 128, 3000))
+        ),
+        tokenizer=Tokenizer(),
+    )
+    for module in ("rlhf.dataset", "rlhf.sft_trainer"):
+        monkeypatch.setattr(
+            f"{module}.load_audio", lambda path: (torch.zeros(16_000).numpy(), 16_000)
+        )
+    batch = [{
+        "file_path": "fixture.wav", "correction_text": "Corrected.",
+        "chosen_hyp": "Chosen.", "rejected_hyp": "Rejected.",
+    }]
+
+    sft = _SFTCollator(processor, RLHFConfig())(batch)
+    dpo = WhisperRLHFCollator(processor, RLHFConfig())(batch)
+
+    assert sft["labels"].tolist() == [[2, 3, 5, -100]]
+    assert dpo["chosen_labels"].tolist() == [[2, 3, 5, -100]]
+    assert dpo["rejected_labels"].tolist() == [[2, 3, 5, -100]]
+
+
+def test_dpo_logps_use_seq2seq_aligned_label_positions() -> None:
+    logits = torch.tensor([[
+        [0.0, 4.0, 1.0, 0.0],
+        [0.0, 1.0, 5.0, 0.0],
+        [0.0, 0.0, 0.0, 6.0],
+    ]])
+    labels = torch.tensor([[1, 2, -100]])
+
+    actual = _compute_logps_from_logits(logits, labels)
+    expected = (
+        torch.log_softmax(logits[0, 0], dim=-1)[1]
+        + torch.log_softmax(logits[0, 1], dim=-1)[2]
+    )
+
+    assert torch.allclose(actual, expected.unsqueeze(0))
 
 
 @pytest.mark.parametrize("loader", ["generation", "sft", "dpo", "reference", "evaluation"])

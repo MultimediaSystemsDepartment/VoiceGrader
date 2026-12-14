@@ -25,6 +25,7 @@ import argparse
 import csv
 import json
 import random
+import unicodedata
 import zipfile
 from pathlib import Path
 
@@ -43,6 +44,56 @@ OUTPUT_DIR    = DATA_DIR / "manifests"
 PATHS_JSON    = ROOT / "default_paths.json"
 
 DELIMITER     = ";"
+
+
+def _split_by_transcript(
+    rows: list[dict[str, str]], test_ratio: float, seed: int,
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    if not rows:
+        return [], []
+    target_test_rows = max(1, int(len(rows) * test_ratio))
+    if target_test_rows >= len(rows):
+        raise ValueError("ADMEDVOICE test ratio must leave at least one training row")
+
+    grouped: dict[str, list[dict[str, str]]] = {}
+    for row in rows:
+        transcript = " ".join(
+            unicodedata.normalize("NFC", row["transcript"]).split()
+        )
+        grouped.setdefault(transcript, []).append(row)
+
+    groups = [grouped[key] for key in sorted(grouped)]
+    random.Random(seed).shuffle(groups)
+    test_groups = []
+    test_count = 0
+    for group in groups:
+        if test_count >= target_test_rows:
+            break
+        test_groups.append(group)
+        test_count += len(group)
+
+    test_group_ids = {id(group) for group in test_groups}
+    train_rows = [
+        row for group in groups if id(group) not in test_group_ids for row in group
+    ]
+    test_rows = [row for group in test_groups for row in group]
+    return train_rows, test_rows
+
+
+def _deduplicate_rows(
+    rows: list[dict[str, str]],
+) -> tuple[list[dict[str, str]], list[str]]:
+    unique = {}
+    conflicts = set()
+    for row in rows:
+        existing = unique.get(row["file_path"])
+        if existing is not None and existing["transcript"] != row["transcript"]:
+            conflicts.add(row["file_path"])
+        elif existing is None:
+            unique[row["file_path"]] = row
+    for path in conflicts:
+        unique.pop(path, None)
+    return list(unique.values()), sorted(conflicts)
 
 
 def _find_cv_zip() -> Path | None:
@@ -70,6 +121,13 @@ def _zip_path(zip_file: Path, inner: str) -> str:
         return f"zip:{zip_file.as_posix()}!{inner}"
 
 
+def _config_path(path: Path) -> str:
+    try:
+        return path.relative_to(ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
 # -- ADMEDVOICE -----------------------------------------------------------------
 
 def prepare_admedvoice(test_ratio: float = 0.1, seed: int = 42) -> dict:
@@ -85,7 +143,8 @@ def prepare_admedvoice(test_ratio: float = 0.1, seed: int = 42) -> dict:
     rows = []
 
     with zipfile.ZipFile(ADMED_ZIP, "r") as zf:
-        csv_names = [n for n in zf.namelist() if n.endswith(".csv")]
+        archive_names = set(zf.namelist())
+        csv_names = sorted(n for n in archive_names if n.endswith(".csv"))
         print(f"  Found {len(csv_names)} session CSVs")
 
         for csv_name in tqdm(csv_names, desc="ADMEDVOICE sessions", unit="csv"):
@@ -105,21 +164,24 @@ def prepare_admedvoice(test_ratio: float = 0.1, seed: int = 42) -> dict:
                     continue
                 inner_path = f"{session_dir}/{filename}"
                 # verify file exists in zip
-                if inner_path not in zf.namelist():
+                if inner_path not in archive_names:
                     continue
                 rows.append({
                     "file_path":  _zip_path(ADMED_ZIP, inner_path),
                     "transcript": transcript,
                 })
 
-    print(f"  Total valid rows: {len(rows)}")
+    total_rows = len(rows)
+    rows, conflicts = _deduplicate_rows(rows)
+    print(f"  Total valid rows: {total_rows}")
+    print(f"  Unique recordings: {len(rows)}")
+    if conflicts:
+        print(f"  Excluded conflicting recordings: {len(conflicts)}")
+        for path in conflicts:
+            print(f"    {path}")
 
-    # Train / test split by row (shuffle then split)
-    random.seed(seed)
-    random.shuffle(rows)
-    split = max(1, int(len(rows) * (1 - test_ratio)))
-    train_rows = rows[:split]
-    test_rows  = rows[split:]
+    # Keep repeated phrases in one split so evaluation text cannot leak into training.
+    train_rows, test_rows = _split_by_transcript(rows, test_ratio, seed)
     print(f"  Train: {len(train_rows)}  Test: {len(test_rows)}")
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -132,8 +194,8 @@ def prepare_admedvoice(test_ratio: float = 0.1, seed: int = 42) -> dict:
     print(f"  Written: {test_path}")
 
     return {
-        "admedvoice_train_csv": str(train_path),
-        "admedvoice_test_csv":  str(test_path),
+        "admedvoice_train_csv": _config_path(train_path),
+        "admedvoice_test_csv":  _config_path(test_path),
         "admedvoice_audio_dir": "",   # not needed -- paths are zip:-prefixed
     }
 
@@ -193,7 +255,7 @@ def prepare_commonvoice(cv_zip: Path) -> dict:
             OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
             _write_manifest(out_path, rows)
             print(f"  {split_name}: {len(rows)} rows -> {out_path}")
-            result[split_name] = str(out_path)
+            result[split_name] = _config_path(out_path)
 
     return {
         "commonvoice_train_csv": result.get("train", ""),

@@ -269,6 +269,7 @@ class WhisperEvaluator:
         from utils.audio import load_audio
 
         waveforms = []
+        failures = []
         for fp in file_paths:
             try:
                 wav, _ = load_audio(fp)
@@ -276,13 +277,16 @@ class WhisperEvaluator:
             except Exception as exc:
                 log.warning("Audio load failed (%s): %s", exc, fp)
                 waveforms.append(None)
+                failures.append(fp)
 
-        valid_wavs = [w for w in waveforms if w is not None]
-        if not valid_wavs:
-            return [""] * len(file_paths)
+        if failures:
+            raise RuntimeError(
+                f"Unable to load {len(failures)} of {len(file_paths)} "
+                f"evaluation audio files; first failure: {failures[0]}"
+            )
 
         inputs = self._processor(
-            valid_wavs,
+            waveforms,
             sampling_rate=16_000,
             return_tensors="pt",
             padding=True,
@@ -299,9 +303,7 @@ class WhisperEvaluator:
             )
 
         transcriptions = self._processor.batch_decode(pred_ids, skip_special_tokens=True)
-
-        t_iter = iter(transcriptions)
-        return [next(t_iter) if w is not None else "" for w in waveforms]
+        return list(transcriptions)
 
     # -- Model lifecycle --------------------------------------------------------
 

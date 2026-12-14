@@ -181,7 +181,7 @@ class FeedbackStore:
                     ('queue_refill_status',     'idle'),
                     ('queue_refill_log',        ''),
                     ('queue_refill_requested',  'false'),
-                    ('show_reference',          'true'),
+                    ('show_reference',          'false'),
                     ('show_wer',                'true'),
                     ('tts_sft_share_percent',   '0'),
                     ('tts_refill_share_percent','0');
@@ -294,13 +294,47 @@ class FeedbackStore:
     def get_corpus_summaries(self) -> List[Dict]:
         with self._conn() as conn:
             return [dict(row) for row in conn.execute(
-                """SELECT c.*, COUNT(af.id) AS audio_count,
-                          COUNT(DISTINCT af.utterance_id) AS utterance_count,
-                          COUNT(eligible.id) AS eligible_count
+                """WITH held AS MATERIALIZED (
+                       SELECT ci.audio_id, held.utterance_id, hc.language,
+                              normalize_utterance_text(ci.transcript) AS normalized_text
+                       FROM canary_items ci
+                       JOIN audio_files held ON held.id = ci.audio_id
+                       JOIN corpora hc ON hc.id = held.corpus_id
+                   ),
+                   audio_counts AS MATERIALIZED (
+                       SELECT corpus_id, COUNT(*) AS audio_count,
+                              COUNT(DISTINCT utterance_id) AS utterance_count
+                       FROM audio_files
+                       GROUP BY corpus_id
+                   ),
+                   eligible_counts AS MATERIALIZED (
+                       SELECT af.corpus_id, COUNT(*) AS eligible_count
+                       FROM audio_files af
+                       JOIN corpora c ON c.id = af.corpus_id
+                       LEFT JOIN utterances u ON u.id = af.utterance_id
+                       WHERE af.excluded = 0
+                         AND c.active = 1
+                         AND c.language = 'pl'
+                         AND c.purpose = 'training'
+                         AND NOT EXISTS (
+                             SELECT 1 FROM held h
+                             WHERE h.audio_id = af.id
+                                OR h.utterance_id = af.utterance_id
+                                OR (
+                                    h.language = c.language
+                                    AND h.normalized_text = u.normalized_text
+                                )
+                         )
+                       GROUP BY af.corpus_id
+                   )
+                   SELECT c.*,
+                          COALESCE(a.audio_count, 0) AS audio_count,
+                          COALESCE(a.utterance_count, 0) AS utterance_count,
+                          COALESCE(e.eligible_count, 0) AS eligible_count
                    FROM corpora c
-                   LEFT JOIN audio_files af ON af.corpus_id = c.id
-                   LEFT JOIN learning_audio_files eligible ON eligible.id = af.id
-                   GROUP BY c.id ORDER BY c.name"""
+                   LEFT JOIN audio_counts a ON a.corpus_id = c.id
+                   LEFT JOIN eligible_counts e ON e.corpus_id = c.id
+                   ORDER BY c.name"""
             )]
 
     def get_corpus_audio_files(
@@ -310,9 +344,11 @@ class FeedbackStore:
             raise ValueError("Corpus preview requires limit 1-100 and nonnegative offset")
         with self._conn() as conn:
             return [dict(row) for row in conn.execute(
-                """SELECT af.*, (eligible.id IS NOT NULL) AS learning_eligible
+                """SELECT af.*, EXISTS (
+                       SELECT 1 FROM learning_audio_files eligible
+                       WHERE eligible.id = af.id
+                   ) AS learning_eligible
                    FROM audio_files af
-                   LEFT JOIN learning_audio_files eligible ON eligible.id = af.id
                    WHERE af.corpus_id = ?
                    ORDER BY af.created_at, af.id LIMIT ? OFFSET ?""",
                 (corpus_id, limit, offset),
@@ -547,6 +583,37 @@ class FeedbackStore:
                 (corpus_id, corpus_id),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def get_synthesis_source_counts(self) -> Dict[str, int]:
+        """Return eligible recorded-text counts by active training corpus."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                """WITH source AS (
+                       SELECT DISTINCT af.corpus_id, af.utterance_id, c.language
+                       FROM audio_files af
+                       JOIN corpora c ON c.id = af.corpus_id
+                       WHERE af.excluded = 0
+                         AND af.origin = 'recorded'
+                         AND c.active = 1
+                         AND c.language = 'pl'
+                         AND c.purpose = 'training'
+                   )
+                   SELECT source.corpus_id, COUNT(*) AS eligible_texts
+                   FROM source
+                   JOIN utterances u ON u.id = source.utterance_id
+                   WHERE NOT EXISTS (
+                       SELECT 1 FROM canary_items ci
+                       JOIN audio_files held ON held.id = ci.audio_id
+                       JOIN corpora hc ON hc.id = held.corpus_id
+                       WHERE held.utterance_id = source.utterance_id
+                          OR (
+                              hc.language = source.language
+                              AND normalize_utterance_text(ci.transcript) = u.normalized_text
+                          )
+                   )
+                   GROUP BY source.corpus_id"""
+            ).fetchall()
+        return {row["corpus_id"]: row["eligible_texts"] for row in rows}
 
     # -- Persistent TTS campaigns ----------------------------------------------
 
@@ -1075,7 +1142,10 @@ class FeedbackStore:
             return conn.execute(
                 """SELECT COUNT(*) FROM hypothesis_pairs
                    WHERE status = 'pending'
-                     AND audio_id IN (SELECT id FROM annotation_audio_files)"""
+                     AND EXISTS (
+                         SELECT 1 FROM annotation_audio_files af
+                         WHERE af.id = hypothesis_pairs.audio_id
+                     )"""
             ).fetchone()[0]
 
     def retire_pending_pairs_except_model(self, model_version: str) -> int:
@@ -1093,7 +1163,10 @@ class FeedbackStore:
             rows = conn.execute(
                 """SELECT * FROM hypothesis_pairs
                    WHERE status = 'pending'
-                     AND audio_id IN (SELECT id FROM annotation_audio_files)
+                     AND EXISTS (
+                         SELECT 1 FROM annotation_audio_files af
+                         WHERE af.id = hypothesis_pairs.audio_id
+                     )
                          ORDER BY generated_at ASC, rowid ASC
                    LIMIT ?""",
                 (limit,),
@@ -1122,7 +1195,10 @@ class FeedbackStore:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("""SELECT * FROM hypothesis_pairs
                    WHERE status = 'pending'
-                   AND audio_id IN (SELECT id FROM annotation_audio_files)
+                  AND EXISTS (
+                      SELECT 1 FROM annotation_audio_files af
+                      WHERE af.id = hypothesis_pairs.audio_id
+                  )
                    AND (reserved_until IS NULL
                         OR reserved_until < datetime('now'))
                    ORDER BY generated_at ASC, rowid ASC
@@ -3060,6 +3136,155 @@ class FeedbackStore:
         )
 
     # -- Settings (key-value store for admin config) ---------------------------
+
+    def learning_reset_blockers(self) -> List[str]:
+        """Return active work that makes a destructive policy reset unsafe."""
+        blockers: List[str] = []
+        if self.get_setting("training_status", "idle") == "running":
+            blockers.append("training is running")
+        if self.get_setting("wer_monitor_evaluation_status", "idle") == "running":
+            blockers.append("model evaluation is running")
+        with self._conn() as conn:
+            if conn.execute(
+                "SELECT 1 FROM reward_audit_jobs WHERE status = 'running' LIMIT 1"
+            ).fetchone():
+                blockers.append("reward audit is running")
+        active_sessions = self.count_active_sessions()
+        if active_sessions:
+            blockers.append(
+                f"{active_sessions} annotation session(s) are currently active"
+            )
+        return blockers
+
+    def learning_reset_preview(self) -> Dict[str, int]:
+        """Return the persistent and model-relative row counts shown before reset."""
+        with self._conn() as conn:
+            return {
+                name: conn.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
+                for name in (
+                    "audio_files",
+                    "corpora",
+                    "utterances",
+                    "annotator_accounts",
+                    "canary_sets",
+                    "canary_items",
+                    "hypothesis_pairs",
+                    "annotations",
+                    "training_runs",
+                    "training_rounds",
+                    "model_checkpoints",
+                    "canary_evaluations",
+                )
+            }
+
+    def reset_learning_state(self, base_model_id: str) -> Dict[str, int]:
+        """Delete model-relative state while preserving catalogue and accounts."""
+        blockers = self.learning_reset_blockers()
+        if blockers:
+            raise RuntimeError("; ".join(blockers))
+
+        with self._conn() as conn:
+            preserved_setting_keys = (
+                "max_concurrent_sessions",
+                "training_threshold",
+                "queue_min_size",
+                "queue_refill_batch",
+                "show_reference",
+                "show_wer",
+                "tts_sft_share_percent",
+                "tts_refill_share_percent",
+                "admin_session_id",
+                "admin_session_password_fingerprint",
+                "training_sft_epochs",
+                "training_sft_included",
+                "training_sft_learning_rate",
+                "training_sft_warmup_steps",
+                "training_dpo_epochs",
+                "training_dpo_learning_rate",
+                "training_dpo_beta",
+                "training_max_grad_norm",
+                "training_early_stopping_patience",
+                "training_synthetic_ratio",
+                "training_synthetic_pool_multiplier",
+                "training_synthetic_reward_margin",
+                "training_synthetic_min_token_edits",
+            )
+            placeholders = ",".join("?" for _ in preserved_setting_keys)
+            preserved_settings = {
+                row["key"]: row["value"]
+                for row in conn.execute(
+                    f"SELECT key, value FROM settings WHERE key IN ({placeholders})",
+                    preserved_setting_keys,
+                ).fetchall()
+            }
+            counts = self.learning_reset_preview()
+
+            conn.execute(
+                "DELETE FROM annotation_moderation_events "
+                "WHERE target_type = 'annotation'"
+            )
+            conn.execute("UPDATE audio_curation_events SET pair_id = NULL")
+            conn.execute("DELETE FROM reward_audit_items")
+            conn.execute("DELETE FROM reward_audit_jobs")
+            conn.execute("DELETE FROM canary_predictions")
+            conn.execute("DELETE FROM canary_evaluations")
+            conn.execute("DELETE FROM policy_activations")
+            conn.execute(
+                """UPDATE training_rounds
+                   SET starting_checkpoint_id = NULL,
+                       sft_checkpoint_id = NULL,
+                       dpo_checkpoint_id = NULL"""
+            )
+            conn.execute(
+                """UPDATE model_checkpoints
+                   SET parent_checkpoint_id = NULL, round_id = NULL"""
+            )
+            conn.execute("DELETE FROM training_round_steps")
+            conn.execute("DELETE FROM training_rounds")
+            conn.execute("DELETE FROM model_checkpoints")
+            conn.execute("DELETE FROM reward_scores")
+            conn.execute("DELETE FROM annotations")
+            conn.execute("DELETE FROM annotation_sessions")
+            conn.execute("DELETE FROM hypothesis_pairs")
+            conn.execute("DELETE FROM training_runs")
+            conn.execute("DELETE FROM active_sessions")
+            conn.execute("DELETE FROM settings")
+            default_settings = {
+                "max_concurrent_sessions": "10",
+                "training_threshold": "50",
+                "admin_session_id": "",
+                "queue_min_size": "20",
+                "queue_refill_batch": "50",
+                "show_reference": "false",
+                "show_wer": "true",
+                "tts_sft_share_percent": "0",
+                "tts_refill_share_percent": "0",
+                "training_sft_included": "true",
+            }
+            default_settings.update(preserved_settings)
+            queue_min_size = default_settings["queue_min_size"]
+            refill_enabled = queue_min_size.isdigit() and int(queue_min_size) > 0
+            default_settings.update(
+                {
+                    "training_status": "idle",
+                    "training_requested": "false",
+                    "training_error": "",
+                    "annotations_at_last_training": "0",
+                    "queue_refill_status": "queued" if refill_enabled else "idle",
+                    "queue_refill_log": (
+                        "Queued after base-model reset"
+                        if refill_enabled else ""
+                    ),
+                    "queue_refill_requested": "true" if refill_enabled else "false",
+                    "policy_base_model_id": base_model_id,
+                    "system_restart_required": "true",
+                }
+            )
+            conn.executemany(
+                "INSERT INTO settings (key, value) VALUES (?, ?)",
+                default_settings.items(),
+            )
+        return counts
 
     def get_setting(self, key: str, default: str = "") -> str:
         """Read a settings key, returning `default` when absent."""

@@ -284,3 +284,50 @@ def test_successful_reload_reports_new_identity_only_after_workers_are_ready(asr
 def test_reload_control_requires_service_credential(asr_app):
     client = TestClient(asr_app.app)
     assert client.post("/api/model-publication/reload").status_code == 401
+
+
+def test_failed_stock_base_switch_restores_previous_runtime(asr_app, monkeypatch):
+    module = asr_app
+    monkeypatch.setenv("VOICEGRADER_BASE_MODEL_ID", "openai/whisper-large-v3")
+    monkeypatch.setenv("VOICEGRADER_STOCK_MODEL", "large-v3")
+    monkeypatch.setenv("VOICEGRADER_ACTIVE_PUBLICATION_ID", "")
+    starts = []
+
+    async def stop():
+        pass
+
+    async def router():
+        return
+
+    def start():
+        model = module.os.environ["VOICEGRADER_STOCK_MODEL"]
+        starts.append(model)
+        if model == "medium":
+            raise RuntimeError("New stock model failed readiness")
+
+    monkeypatch.setattr(module, "stop_engines", stop)
+    monkeypatch.setattr(module, "start_engines", start)
+    monkeypatch.setattr(module, "response_router", router)
+    monkeypatch.setattr(
+        module, "validate_stock_base_model", lambda model_id: None
+    )
+    monkeypatch.setattr(
+        module, "selected_base_model_id", lambda: "openai/whisper-large-v3"
+    )
+    monkeypatch.setattr(module, "save_selected_base_model", lambda model_id: None)
+    monkeypatch.setattr(module, "pin_installed_publication", lambda identity: None)
+
+    async def scenario():
+        with pytest.raises(RuntimeError, match="failed readiness"):
+            await module.runtime_control.reload(
+                lambda: module.switch_base_model_engines("openai/whisper-medium")
+            )
+        assert module.os.environ["VOICEGRADER_BASE_MODEL_ID"] == (
+            "openai/whisper-large-v3"
+        )
+        assert module.os.environ["VOICEGRADER_STOCK_MODEL"] == "large-v3"
+        assert starts == ["medium", "large-v3"]
+        assert module.runtime_control.available
+        await module.router_task
+
+    asyncio.run(scenario())

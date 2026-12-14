@@ -145,6 +145,16 @@ restores the prior installed pointer and workers, or exposes unavailability if
 recovery fails. No mid-session model replacement or simultaneous model preload
 is required; automatic GPU workload scheduling remains separate.
 
+One curated Whisper base model is active per installation. RLHF inference,
+SFT/DPO, publication validation, file ASR, and live ASR must all use that exact
+base. A base-model change is an explicit destructive reset: ASR drains and
+validates the new stock model first; model-relative pairs, annotations, reward
+state, runs, evaluations, publications, and managed checkpoints are then
+deleted. Audio/catalogue rows, accounts, administrator configuration, and
+frozen canary definitions remain. Arbitrary Hugging Face IDs and English-only
+Whisper variants are not accepted. The coordinator reloads its process from the
+persisted selection before it resumes evaluation, training, or queue refill.
+
 ---
 
 ## 3. Audio Invariants

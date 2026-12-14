@@ -10,6 +10,7 @@ venv/
 !*.env.example
 _data/
 _outputs/
+_exports/
 _BKP/
 rlhf/config/admin_password.json
 asr/kubernetes/Kubernetes.txt

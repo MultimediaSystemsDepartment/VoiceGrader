@@ -32,6 +32,7 @@ from utils.training_control import EarlyStopping
 from utils.torch_runtime import configure_torch_runtime, use_fused_optimizer
 from utils.origin_sampling import composition, select_origin_capped
 from .config import RLHFConfig
+from .dataset import strip_decoder_start_token
 
 log = logging.getLogger(__name__)
 
@@ -97,6 +98,7 @@ class _SFTCollator:
             max_length=self.config.max_label_length,
         )
         labels = enc.input_ids.clone()
+        labels = strip_decoder_start_token(labels, self.processor.tokenizer)
         labels[labels == self.processor.tokenizer.pad_token_id] = -100
 
         return {"input_features": input_features, "labels": labels}
@@ -204,7 +206,10 @@ class WhisperSFTTrainer:
             epoch_composition.append(composition(dataset._rows))
             epoch_loss_sum = 0.0
             epoch_batch_count = 0
-            for batch in tqdm(loader, desc=f"Epoch {epoch + 1}", leave=False):
+            optimizer.zero_grad()
+            for step, batch in enumerate(
+                tqdm(loader, desc=f"Epoch {epoch + 1}", leave=False)
+            ):
                 input_features = batch["input_features"].to(
                     device=device, dtype=model.dtype, non_blocking=True
                 )
@@ -237,9 +242,9 @@ class WhisperSFTTrainer:
                 epoch_batch_count += 1
 
                 is_accumulation_boundary = (
-                    total_steps % self.config.gradient_accumulation_steps == 0
+                    (step + 1) % self.config.gradient_accumulation_steps == 0
                 )
-                is_epoch_tail = total_steps % len(loader) == 0
+                is_epoch_tail = step + 1 == len(loader)
                 if is_accumulation_boundary or is_epoch_tail:
                     gradient_norm = torch.nn.utils.clip_grad_norm_(
                         model.parameters(), self.config.max_grad_norm

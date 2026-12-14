@@ -42,7 +42,11 @@ class WhisperXTranscriber:
 
         disable_possible_user_warnings()
         if model_name is None:
-            model_name = os.environ.get('VOICEGRADER_ACTIVE_MODEL_DIR') or DEF_MODEL_NAME
+            model_name = (
+                os.environ.get('VOICEGRADER_ACTIVE_MODEL_DIR')
+                or os.environ.get('VOICEGRADER_STOCK_MODEL')
+                or DEF_MODEL_NAME
+            )
 
         # open the model - it will be downloaded and saved to model_path if it does not exist
         self.model = whisperx.load_model(

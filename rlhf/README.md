@@ -1,10 +1,13 @@
 # RLHF ASR Training System
 
-Fine-tune **OpenAI Whisper Large-v3** on Polish speech using pairwise human preference feedback. Human annotators compare transcription hypotheses in a browser UI; an **AudioTextRewardModel** (independent frozen Medium encoder + Polish BERT + MLP) turns those preferences into a reward signal; **DPO** fine-tunes the Whisper policy via LoRA.
+Fine-tune a curated multilingual **OpenAI Whisper** base on Polish speech using pairwise human preference feedback. Human annotators compare transcription hypotheses in a browser UI; an **AudioTextRewardModel** (independent frozen Medium encoder + Polish BERT + MLP) turns those preferences into a reward signal; **DPO** fine-tunes the selected Whisper policy via LoRA.
 
 VoiceGrader deployment uses the [joint README](../README.md) and root Compose
-configuration. Defaults now use a fresh `_outputs/large-v3/` policy state.
-Medium adapters cannot be reused; actual Large-v3 GPU readiness is unverified.
+configuration. New installations default to Large-v3. The managed policy state
+retains its legacy `_outputs/large-v3/` storage path, while
+`_outputs/system_policy.json` is the authoritative selected base model.
+Adapters are valid only for their exact base model and cannot be reused after a
+base-model reset.
 Upstream deployment examples elsewhere below are references, not the active
 VoiceGrader service configuration.
 
@@ -172,6 +175,7 @@ set `ADMIN_PASSWORD_CFG` consistently in web and password tools.
 
 | Area | What you can do |
 |------|----------------|
+| Base Model & Reset | Select a curated system-wide Whisper base and explicitly reset all model-relative learning state |
 | Live Stats | Active annotators, pending pairs, annotation count, training runs |
 | Training | Trigger or cancel a run, see current status, and tune guarded SFT/DPO convergence settings for the next run |
 | Model Evaluation | Create and switch evaluation sets, unlock revisions, reroll faulty clips, delete drafts, and archive evaluated sets |
@@ -301,6 +305,16 @@ All outputs land in `_outputs/` (auto-created):
 | `_outputs/latest/` | Explicitly published LoRA model and checksummed `publication.json` provenance |
 | `_outputs/reward_model/` | AudioTextRewardModel checkpoints (`mlp_head.pt`) |
 | `_outputs/diagnostics/runs/` | Host/GPU/container metrics, lifecycle events, issue timelines, manifests, and downloadable bundles |
+
+Changing the base model in Admin first asks ASR to drain requests, validate the
+new stock model on CUDA, and activate it with rollback on failure. A successful
+switch preserves audio, corpora, accounts, admin configuration, and frozen
+evaluation definitions, but deletes pairs, annotations, training history,
+evaluation results, publications, reward models, and managed checkpoints.
+Copy complete checkpoint directories to the Compose-mounted
+`../_exports/models/` directory before confirming. The coordinator reloads its
+process on the persisted model selection and then services the automatically
+queued initial refill.
 
 Diagnostics retention is manual. Sanitized bundles exclude the database, raw
 logs, transcripts, participant IDs, audio, checkpoints, password configuration,

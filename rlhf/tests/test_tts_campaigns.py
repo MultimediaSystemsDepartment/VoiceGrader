@@ -381,6 +381,7 @@ def test_campaign_sources_and_all_renditions_exclude_monitor_text(store, tmp_pat
     canary = CanarySet.new("monitor", target_size=1, selection_seed=1, selection_method="random")
     store.create_canary_set(canary, [held.id])
     assert len(store.get_synthesis_source_utterances(corpus["id"])) == 1
+    assert store.get_synthesis_source_counts()[corpus["id"]] == 1
     http = FakeHTTP()
     runner = worker(store, tmp_path, http, [1000])
     runner.run_once()

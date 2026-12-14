@@ -1,7 +1,6 @@
 {
   "_comment": "Default RLHF fine-tuning configuration. Edit before each training run. REINFORCE removed 2026-07-15 -- use algorithm=dpo.",
   "algorithm": "dpo",
-  "whisper_model_id": "openai/whisper-large-v3",
   "resume_from_checkpoint": "",
   "reference_checkpoint": "",
   "lora_r": 16,

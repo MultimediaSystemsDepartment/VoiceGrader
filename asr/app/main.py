@@ -31,6 +31,7 @@ from fastapi import (
 from fastapi.responses import HTMLResponse, StreamingResponse, FileResponse
 from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 import websockets
 import numpy as np
 import psutil
@@ -45,6 +46,8 @@ from asr_processor.model_update import (
     startup_model_update, loaded_model_status, latest_publication, refresh_model,
     installed_publication, service_authorized,
     pin_installed_publication,
+    configure_stock_runtime, save_selected_base_model, selected_base_model_id,
+    require_base_model, validate_stock_base_model,
 )
 from asr_processor.runtime_control import RuntimeControl, AdmissionMiddleware
 
@@ -213,6 +216,46 @@ async def reload_engines():
         raise
 
 
+async def switch_base_model_engines(base_model_id):
+    global router_task, reported_publication_id
+    require_base_model(base_model_id)
+    old_base_model_id = selected_base_model_id()
+    old_dir = os.environ.get('VOICEGRADER_ACTIVE_MODEL_DIR')
+    old_id = os.environ.get('VOICEGRADER_ACTIVE_PUBLICATION_ID', '')
+    runtime_control.available = False
+    try:
+        await stop_engines()
+        await asyncio.to_thread(pin_installed_publication, None)
+        configure_stock_runtime(base_model_id)
+        await asyncio.to_thread(validate_stock_base_model, base_model_id)
+        await asyncio.to_thread(start_engines)
+        router_task = asyncio.create_task(response_router())
+        await asyncio.to_thread(save_selected_base_model, base_model_id)
+        reported_publication_id = None
+        runtime_control.available = True
+        os.environ.pop('VOICEGRADER_MODEL_UPDATE_ERROR', None)
+    except Exception as exc:
+        log.exception("Base-model switch failed; restoring previous runtime")
+        os.environ['VOICEGRADER_MODEL_UPDATE_ERROR'] = str(exc)
+        await stop_engines()
+        configure_stock_runtime(old_base_model_id)
+        await asyncio.to_thread(pin_installed_publication, old_id or None)
+        if old_dir is not None:
+            os.environ['VOICEGRADER_ACTIVE_MODEL_DIR'] = old_dir
+        os.environ['VOICEGRADER_ACTIVE_PUBLICATION_ID'] = old_id
+        try:
+            await asyncio.to_thread(start_engines)
+            router_task = asyncio.create_task(response_router())
+            reported_publication_id = old_id or None
+            runtime_control.available = True
+        except Exception:
+            runtime_control.available = False
+            log.exception("Previous runtime could not be restored; ASR unavailable")
+            await stop_engines()
+            raise
+        raise
+
+
 async def perform_reload():
     try:
         await runtime_control.reload(reload_engines,
@@ -336,6 +379,38 @@ async def model_publication_reload(authorization: str | None = Header(default=No
         raise HTTPException(409, "A model reload is already running")
     reload_task = asyncio.create_task(perform_reload())
     return {"status": "queued", "behavior": "drain"}
+
+
+class SystemModelRequest(BaseModel):
+    base_model_id: str
+
+
+@app.post('/api/system-model')
+async def switch_system_model(
+    request: SystemModelRequest,
+    authorization: str | None = Header(default=None),
+):
+    global reload_task
+    require_service(authorization)
+    try:
+        require_base_model(request.base_model_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if reload_task and not reload_task.done():
+        raise HTTPException(409, "A model reload is already running")
+    reload_task = asyncio.create_task(
+        runtime_control.reload(
+            lambda: switch_base_model_engines(request.base_model_id),
+            timeout=float(os.environ.get('VOICEGRADER_DRAIN_TIMEOUT', '300')),
+        )
+    )
+    try:
+        await reload_task
+    except TimeoutError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(503, "ASR rejected the base-model switch") from exc
+    return loaded_model_status()
 
 
 job_data = {}
@@ -656,7 +731,11 @@ async def websocket_live_stream(
                 'uid': session_id,
                 'language': language or None,
                 'task': 'transcribe',
-                'model': model or os.environ.get('VOICEGRADER_ACTIVE_MODEL_DIR', 'large-v3'),
+                'model': (
+                    model
+                    or os.environ.get('VOICEGRADER_ACTIVE_MODEL_DIR')
+                    or os.environ.get('VOICEGRADER_STOCK_MODEL', 'large-v3')
+                ),
                 'use_vad': False,
             }
             await whisper_ws.send(json.dumps(config))

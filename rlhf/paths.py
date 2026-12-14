@@ -18,9 +18,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Optional
 
+from utils.policy_models import load_selected_policy_model
+
 PROJECT_ROOT = Path(__file__).resolve().parent
 _OUTPUTS = PROJECT_ROOT / "_outputs"
-DEFAULT_WHISPER_MODEL_ID = "openai/whisper-large-v3"
+DEFAULT_WHISPER_MODEL_ID = load_selected_policy_model(_OUTPUTS).model_id
 _POLICY_OUTPUTS = _OUTPUTS / "large-v3"
 _DEFAULT_PATHS_FILE = PROJECT_ROOT / "default_paths.json"
 _PATHS_FILE_ENV = "RLHF_PATHS_FILE"
@@ -96,6 +98,8 @@ def load_paths(override_file: Optional[Path] = None) -> PathsConfig:
                 known[k] = _resolve_path(v, base_dir)
             else:
                 known[k] = v
+        if override_file is None and not configured_file:
+            known["whisper_model_id"] = DEFAULT_WHISPER_MODEL_ID
         return PathsConfig(**known)
     return PathsConfig()
 

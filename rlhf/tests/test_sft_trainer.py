@@ -85,13 +85,20 @@ def test_early_stopping_counts_stale_epochs_and_can_be_disabled() -> None:
 
 
 def test_sft_flushes_partial_gradient_accumulation_at_epoch_tail(monkeypatch, tmp_path):
+    class _FiveRowStore(_Store):
+        def get_sft_corrections(self):
+            return [
+                {"file_path": f"{index}.wav", "correction_text": str(index)}
+                for index in range(5)
+            ]
+
     config = SimpleNamespace(
         batch_size=1,
         learning_rate=5e-5,
         warmup_steps=10,
         device="cpu",
-        num_epochs=1,
-        gradient_accumulation_steps=8,
+        num_epochs=2,
+        gradient_accumulation_steps=3,
         max_grad_norm=1.0,
         early_stopping_patience=0,
         language="pl",
@@ -100,7 +107,8 @@ def test_sft_flushes_partial_gradient_accumulation_at_epoch_tail(monkeypatch, tm
         save_steps=200,
     )
     model = _Model()
-    trainer = WhisperSFTTrainer(config, _Store(), paths=None)
+    store = _FiveRowStore()
+    trainer = WhisperSFTTrainer(config, store, paths=None)
     monkeypatch.setattr(sft_module, "_SFTCollator", _Collator)
     monkeypatch.setattr(trainer, "_load_policy", lambda: (model, _Processor()))
 
@@ -108,6 +116,9 @@ def test_sft_flushes_partial_gradient_accumulation_at_epoch_tail(monkeypatch, tm
 
     assert result == tmp_path / "sft"
     assert model.saved_to == result
+    diagnostics = json.loads(store.settings["training_sft_diagnostics"])
+    assert diagnostics["planned_optimizer_updates"] == 4
+    assert diagnostics["optimizer_updates"] == 4
 
 
 def test_sft_freezes_candidates_caps_each_epoch_and_records_provenance(monkeypatch, tmp_path):

@@ -591,6 +591,8 @@
     {% endif %}
   </section>
 
+  {% include "_system_model_reset.html" %}
+
 </main>
 
 <footer class="site-footer">
@@ -619,6 +621,29 @@
     </p>
   </div>
 </footer>
+
+<script>
+  (() => {
+    const form = document.getElementById("system-model-reset-form");
+    const select = document.getElementById("base_model_id");
+    const input = document.getElementById("reset-confirmation");
+    const labels = [
+      document.getElementById("reset-confirmation-label"),
+      document.getElementById("reset-confirmation-label-en"),
+    ];
+    const update = () => {
+      const value = select.options[select.selectedIndex].dataset.confirmation;
+      labels.forEach((label) => { label.textContent = value; });
+      input.placeholder = value;
+      input.value = "";
+    };
+    form.addEventListener("input", () => {
+      document.querySelector('meta[http-equiv="refresh"]')?.remove();
+    }, { once: true });
+    select.addEventListener("change", update);
+    update();
+  })();
+</script>
 
 </body>
 </html>

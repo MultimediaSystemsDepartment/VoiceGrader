@@ -182,6 +182,7 @@ Back up runtime data separately from source:
 | --- | --- |
 | `_data\rlhf\` | Input recordings, manifests and accepted browser uploads |
 | `_data\tts\` | TTS models and private reference voices |
+| `_exports\models\` | Operator-exported complete LoRA checkpoint directories retained across pipeline resets |
 | `rlhf_outputs` volume | Feedback database, checkpoints, logs, password configuration and publications |
 | `tts_state` volume | Synthesis jobs and result archives |
 | `bridge_auth` volume | Independent service credential |
@@ -191,6 +192,15 @@ Back up runtime data separately from source:
 data.** Keep recordings, credentials, databases and weights out of Git.
 TTS archive downloads expire after 24 hours; stored jobs/archives are not
 automatically pruned.
+
+The RLHF administration panel can switch the installation-wide Whisper base
+among Tiny, Base, Small, Medium, Large-v3, and Large-v3 Turbo. This is an
+explicit destructive reset: ASR first drains and verifies the selected stock
+model, then model-relative pairs, annotations, runs, evaluations, publications,
+and managed checkpoints are removed. Audio, corpora, accounts, administrator
+configuration, and frozen evaluation definitions are preserved. Export any
+checkpoint that must survive to `_exports\models\`. The coordinator reloads
+itself on the selected base and automatically requests the initial queue refill.
 
 ## Documentation and development
 

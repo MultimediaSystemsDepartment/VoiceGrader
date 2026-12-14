@@ -15,11 +15,37 @@ from typing import Dict, List, Optional
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 from torch.utils.data import Dataset
 
 from utils.audio import load_audio
 
 log = logging.getLogger(__name__)
+
+
+def strip_decoder_start_token(
+    labels: torch.Tensor, tokenizer
+) -> torch.Tensor:
+    """Remove Whisper's decoder-start token before seq2seq label shifting."""
+    prefix_tokens = getattr(tokenizer, "prefix_tokens", ())
+    if (
+        prefix_tokens
+        and labels.shape[1] > 0
+        and torch.all(labels[:, 0] == prefix_tokens[0]).item()
+    ):
+        return labels[:, 1:]
+    return labels
+
+
+def sequence_logps_from_logits(
+    logits: torch.Tensor, labels: torch.Tensor
+) -> torch.Tensor:
+    """Sum encoder-decoder token log-probabilities at aligned label positions."""
+    mask = labels != -100
+    target_ids = labels.masked_fill(~mask, 0)
+    log_probs = F.log_softmax(logits, dim=-1)
+    gathered = log_probs.gather(2, target_ids.unsqueeze(2)).squeeze(2)
+    return (gathered * mask).sum(dim=1)
 
 
 # -- Dataset --------------------------------------------------------------------
@@ -133,6 +159,7 @@ class WhisperRLHFCollator:
             max_length=self.config.max_label_length,
         )
         labels = enc.input_ids.clone()
+        labels = strip_decoder_start_token(labels, self.processor.tokenizer)
         # Mask padding tokens so they don't contribute to the loss
         labels[labels == self.processor.tokenizer.pad_token_id] = -100
         return labels

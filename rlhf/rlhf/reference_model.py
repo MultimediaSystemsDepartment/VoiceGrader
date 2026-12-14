@@ -14,6 +14,7 @@ from typing import Optional, Union
 from pathlib import Path
 
 import torch
+from .dataset import sequence_logps_from_logits
 from utils.torch_runtime import configure_torch_runtime
 from utils.policy_checkpoint import validate_policy_checkpoint
 from paths import DEFAULT_WHISPER_MODEL_ID
@@ -131,21 +132,4 @@ class ReferenceWhisper:
             outputs = self._model.base_model.model(input_features=feats, labels=lbls)
         else:
             outputs = self._model(input_features=feats, labels=lbls)
-        # outputs.loss = mean NLL over non-padding tokens (scalar per batch element
-        # would require per-sample reduction, but Whisper returns batch mean).
-        # We approximate per-sample log probs using batch mean NLL.
-        n_tokens = (lbls != -100).sum(dim=1).float()   # (B,)  tokens per item
-
-        # Recompute per-sample NLL via logits (precise)
-        logits  = outputs.logits                        # (B, T, V)
-        shift_logits = logits[:, :-1, :].contiguous()  # (B, T-1, V)
-        shift_labels = lbls[:, 1:].contiguous()         # (B, T-1)
-
-        log_probs = torch.nn.functional.log_softmax(shift_logits, dim=-1)
-        # Gather log prob for each target token
-        gathered  = log_probs.gather(2, shift_labels.clamp(min=0).unsqueeze(2)).squeeze(2)
-        # Zero out padding positions
-        mask      = (shift_labels != -100).float()
-        logps_sum = (gathered * mask).sum(dim=1)        # (B,)
-
-        return logps_sum.float()
+        return sequence_logps_from_logits(outputs.logits, lbls).float()

@@ -4,6 +4,7 @@ import io
 import json
 import os
 import hmac
+import time
 import urllib.request
 import sqlite3
 import threading
@@ -35,6 +36,11 @@ CHATTERBOX_URL = os.environ.get('RLHF_CHATTERBOX_URL', '').rstrip('/')
 PIPER_URL = os.environ.get('RLHF_PIPER_URL', '').rstrip('/')
 POOL = ThreadPoolExecutor(max_workers=2)
 LOCK = threading.RLock()
+CAPABILITIES_LOCK = threading.Lock()
+CAPABILITIES_STOP = threading.Event()
+CAPABILITIES_CACHE = None
+CAPABILITIES_THREAD = None
+CAPABILITIES_REFRESH_SECONDS = 15
 app = FastAPI(title='TTSCompare-RLHF TASK v0.3 laboratory', version='0.7.0')
 
 
@@ -448,8 +454,36 @@ def health():
 
 
 
-@app.get('/v1/capabilities')
-def capabilities():
+def _probe_engine(config):
+    engine, endpoint, version, voice = config
+    try:
+        with urllib.request.urlopen(endpoint + "/health", timeout=1) as response:
+            if response.headers.get_content_type() != "application/json":
+                raise ValueError("Engine health is not JSON")
+            raw = response.read(16385)
+            if len(raw) > 16384:
+                raise ValueError("Engine health response is too large")
+            state = json.loads(raw)
+        if not isinstance(state, dict) or state.get("assets_ready") is not True:
+            raise ValueError("Engine assets are unavailable")
+    except (OSError, ValueError):
+        return None, {
+            "id": engine,
+            "reason": "Engine stopped or required assets unavailable",
+        }
+    return {
+        'id': engine,
+        'version': version,
+        'mode': 'real',
+        'voices': [{
+            'id': voice,
+            'name': voice,
+        }],
+    }, None
+
+
+def _refresh_capabilities():
+    global CAPABILITIES_CACHE
     configured = [
         ('xtts', XTTS_URL, 'REAL_XTTS_v2', 'Arek'),
         (
@@ -471,47 +505,56 @@ def capabilities():
             'pl_PL-gosia-medium',
         ),
     ]
-
-    engines = []
-    unavailable = []
-
-    for engine, endpoint, version, voice in configured:
-        if not endpoint:
-            continue
-        try:
-            with urllib.request.urlopen(endpoint + "/health", timeout=1) as response:
-                if response.headers.get_content_type() != "application/json":
-                    raise ValueError("Engine health is not JSON")
-                raw = response.read(16385)
-                if len(raw) > 16384:
-                    raise ValueError("Engine health response is too large")
-                state = json.loads(raw)
-            if not isinstance(state, dict) or state.get("assets_ready") is not True:
-                raise ValueError("Engine assets are unavailable")
-        except (OSError, ValueError):
-            unavailable.append({"id": engine, "reason": "Engine stopped or required assets unavailable"})
-            continue
-
-        engines.append({
-            'id': engine,
-            'version': version,
-            'mode': 'real',
-            'voices': [{
-                'id': voice,
-                'name': voice,
-            }],
-        })
-
-    return {
+    configured = [entry for entry in configured if entry[1]]
+    with ThreadPoolExecutor(max_workers=max(1, len(configured))) as executor:
+        results = list(executor.map(_probe_engine, configured))
+    payload = {
         'api_version': '1',
         'languages': ['pl'],
         'audio_formats': ['wav'],
         'archive_formats': ['zip'],
         'max_batch_size': MAX_BATCH,
         'result_retention_seconds': TTL,
-        'engines': engines,
-        'unavailable_engines': unavailable,
+        'engines': [engine for engine, _ in results if engine is not None],
+        'unavailable_engines': [
+            unavailable for _, unavailable in results if unavailable is not None
+        ],
     }
+    with CAPABILITIES_LOCK:
+        CAPABILITIES_CACHE = (time.monotonic(), payload)
+    return payload
+
+
+def _capabilities_monitor():
+    while not CAPABILITIES_STOP.wait(CAPABILITIES_REFRESH_SECONDS):
+        _refresh_capabilities()
+
+
+@app.on_event("startup")
+def start_capabilities_monitor():
+    global CAPABILITIES_THREAD
+    CAPABILITIES_STOP.clear()
+    _refresh_capabilities()
+    CAPABILITIES_THREAD = threading.Thread(
+        target=_capabilities_monitor,
+        name="tts-capabilities",
+        daemon=True,
+    )
+    CAPABILITIES_THREAD.start()
+
+
+@app.on_event("shutdown")
+def stop_capabilities_monitor():
+    CAPABILITIES_STOP.set()
+    if CAPABILITIES_THREAD is not None:
+        CAPABILITIES_THREAD.join(timeout=2)
+
+
+@app.get('/v1/capabilities')
+def capabilities():
+    with CAPABILITIES_LOCK:
+        cached = CAPABILITIES_CACHE
+    return cached[1] if cached is not None else _refresh_capabilities()
 
 
 

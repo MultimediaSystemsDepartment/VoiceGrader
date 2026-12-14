@@ -17,12 +17,74 @@ from uuid import UUID, uuid4
 
 log = logging.getLogger(__name__)
 MODEL_ID = "openai/whisper-large-v3"
+SUPPORTED_BASE_MODELS = {
+    "openai/whisper-tiny": "tiny",
+    "openai/whisper-base": "base",
+    "openai/whisper-small": "small",
+    "openai/whisper-medium": "medium",
+    MODEL_ID: "large-v3",
+    "openai/whisper-large-v3-turbo": "large-v3-turbo",
+}
 REQUIRED_FILES = {"model.bin", "config.json", "tokenizer.json", "preprocessor_config.json"}
 MAX_TOTAL_BYTES = 12 * 1024**3
 
 
 def model_root() -> Path:
     return Path(os.environ.get("VOICEGRADER_MODEL_ROOT", "./data/models/voicegrader"))
+
+
+def require_base_model(model_id: str) -> str:
+    try:
+        return SUPPORTED_BASE_MODELS[model_id]
+    except KeyError as exc:
+        raise ValueError(f"Unsupported Whisper base model: {model_id}") from exc
+
+
+def selected_base_model_id(root: Path | None = None) -> str:
+    root = root or model_root()
+    path = root / "base_model.json"
+    if not path.is_file():
+        return MODEL_ID
+    data = _json(path.read_bytes())
+    model_id = data.get("model_id")
+    if not isinstance(model_id, str):
+        raise ValueError("Invalid selected base model")
+    require_base_model(model_id)
+    return model_id
+
+
+def save_selected_base_model(model_id: str, root: Path | None = None) -> None:
+    require_base_model(model_id)
+    root = root or model_root()
+    root.mkdir(parents=True, exist_ok=True)
+    temporary = root / f".base-model-{uuid4()}"
+    try:
+        with temporary.open("w", encoding="utf-8") as output:
+            json.dump({"version": 1, "model_id": model_id}, output)
+            output.flush()
+            os.fsync(output.fileno())
+        temporary.replace(root / "base_model.json")
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def configure_stock_runtime(model_id: str) -> None:
+    runtime_name = require_base_model(model_id)
+    os.environ["VOICEGRADER_BASE_MODEL_ID"] = model_id
+    os.environ["VOICEGRADER_STOCK_MODEL"] = runtime_name
+    os.environ.pop("VOICEGRADER_ACTIVE_MODEL_DIR", None)
+    os.environ["VOICEGRADER_ACTIVE_PUBLICATION_ID"] = ""
+
+
+def validate_stock_base_model(model_id: str) -> None:
+    from faster_whisper import WhisperModel
+
+    model = WhisperModel(
+        require_base_model(model_id),
+        device="cuda",
+        compute_type="float16",
+    )
+    del model
 
 
 def _json(data: bytes) -> dict:
@@ -38,7 +100,7 @@ def _validate_manifest(manifest: dict) -> None:
     if (manifest.get("schema_version") != 1
             or manifest.get("format") != "ctranslate2-whisper"
             or manifest.get("quantization") != "float16"
-            or manifest.get("base_model_id") != MODEL_ID):
+            or manifest.get("base_model_id") != selected_base_model_id()):
         raise ValueError("Publication does not match the ASR model/format")
     identity = manifest["publication_id"]
     if not isinstance(identity, str) or str(UUID(identity)) != identity:
@@ -185,7 +247,7 @@ def refresh_model(*, root: Path | None = None, validate_model=_loadable) -> dict
         raise ValueError("Invalid model-bridge credential")
     manifest = latest_publication()
     if manifest is None:
-        log.info("No approved publication; retaining installed model or stock Large-v3")
+        log.info("No approved publication; retaining installed model or selected stock base")
         return installed[0] if installed else None
     if installed and installed[0]["publication_id"] == manifest["publication_id"]:
         if installed[0] != manifest:
@@ -241,6 +303,7 @@ def refresh_model(*, root: Path | None = None, validate_model=_loadable) -> dict
 
 
 def startup_model_update() -> None:
+    configure_stock_runtime(selected_base_model_id())
     try:
         refresh_model()
     except (OSError, ValueError, KeyError, RuntimeError) as exc:
@@ -252,9 +315,10 @@ def startup_model_update() -> None:
         os.environ["VOICEGRADER_ACTIVE_MODEL_DIR"] = str(directory.resolve())
         os.environ["VOICEGRADER_ACTIVE_PUBLICATION_ID"] = manifest["publication_id"]
     else:
-        os.environ.pop("VOICEGRADER_ACTIVE_MODEL_DIR", None)
-        os.environ["VOICEGRADER_ACTIVE_PUBLICATION_ID"] = ""
-        log.info("ASR starts with stock Large-v3; no installed approved publication")
+        log.info(
+            "ASR starts with stock %s; no installed approved publication",
+            os.environ["VOICEGRADER_STOCK_MODEL"],
+        )
 
 
 def loaded_model_status() -> dict:
@@ -262,7 +326,14 @@ def loaded_model_status() -> dict:
     downloaded = installed[0]["publication_id"] if installed else None
     active = os.environ.get("VOICEGRADER_ACTIVE_PUBLICATION_ID") or None
     return {
-        "base_model_id": MODEL_ID, "loaded_publication_id": active,
+        "base_model_id": os.environ.get(
+            "VOICEGRADER_BASE_MODEL_ID", selected_base_model_id()
+        ),
+        "stock_model_name": os.environ.get(
+            "VOICEGRADER_STOCK_MODEL",
+            require_base_model(selected_base_model_id()),
+        ),
+        "loaded_publication_id": active,
         "downloaded_publication_id": downloaded,
         "restart_required": downloaded != active,
         "state": "published" if active else "stock",

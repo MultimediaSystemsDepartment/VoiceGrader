@@ -165,3 +165,17 @@ def test_failed_runtime_can_repin_previous_publication_or_stock(delivery):
     update.pin_installed_publication(None)
     assert update.installed_publication() is None
     assert (update.model_root() / previous).is_dir()
+
+
+def test_selected_stock_base_is_persisted_and_used_at_startup(tmp_path, monkeypatch):
+    root = tmp_path / "models"
+    monkeypatch.setenv("VOICEGRADER_MODEL_ROOT", str(root))
+    monkeypatch.delenv("VOICEGRADER_RLHF_URL", raising=False)
+    update.save_selected_base_model("openai/whisper-medium")
+    update.startup_model_update()
+    status = update.loaded_model_status()
+    assert status["base_model_id"] == "openai/whisper-medium"
+    assert status["stock_model_name"] == "medium"
+    assert status["state"] == "stock"
+    with pytest.raises(ValueError, match="Unsupported"):
+        update.save_selected_base_model("openai/whisper-medium.en")

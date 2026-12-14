@@ -69,6 +69,14 @@ from utils.audio import cache_normalized_wav, load_audio
 from utils.log import get_logger, setup_logging
 from utils.model_publisher import publish_latest_model, read_publication
 from utils.bridge_auth import ensure_bridge_token
+from utils.asr_control import switch_asr_base_model
+from utils.pipeline_reset import clear_managed_learning_files
+from utils.policy_models import (
+    available_policy_models,
+    load_selected_policy_model,
+    require_policy_model,
+    save_selected_policy_model,
+)
 from web.publication_api import router as publication_router
 from utils.structured_events import StructuredEventWriter
 from utils.admin_password import (
@@ -347,6 +355,8 @@ async def _queue_refill_loop() -> None:
         try:
             store = _get_store()
 
+            if store.get_setting("system_restart_required", "false") == "true":
+                continue
             min_size_str = store.get_setting("queue_min_size", "20")
             min_size = int(min_size_str) if min_size_str.isdigit() else 20
             if min_size == 0:
@@ -508,6 +518,16 @@ async def _inline_coordinator_loop() -> None:
         _INLINE_POLL_INTERVAL,
     )
     store = _get_store()
+    configured_base_model = store.get_setting("policy_base_model_id", "")
+    if (
+        store.get_setting("system_restart_required", "false") == "true"
+        and configured_base_model == DEFAULT_PATHS.whisper_model_id
+    ):
+        store.set_setting("system_restart_required", "false")
+        log.info(
+            "[inline-coordinator] Restarted on selected base model %s.",
+            DEFAULT_PATHS.whisper_model_id,
+        )
     normalize_legacy_gate_rejection(store)
     store.fail_running_reward_audit_jobs(
         "Inline coordinator restarted before scoring completed"
@@ -523,6 +543,15 @@ async def _inline_coordinator_loop() -> None:
     while True:
         await asyncio.sleep(_INLINE_POLL_INTERVAL)
         try:
+            configured_base_model = store.get_setting("policy_base_model_id", "")
+            if (
+                store.get_setting("system_restart_required", "false") == "true"
+                or (
+                    configured_base_model
+                    and configured_base_model != DEFAULT_PATHS.whisper_model_id
+                )
+            ):
+                continue
             status = store.get_setting("training_status", "idle")
             if status == "running":
                 continue
@@ -1026,7 +1055,7 @@ async def annotate_page(request: Request):
         {
             "stats": stats,
             "participant_id": account["participant_id"],
-            "show_reference": store.get_setting("show_reference", "true") == "true",
+            "show_reference": store.get_setting("show_reference", "false") == "true",
             "show_wer": store.get_setting("show_wer", "true") == "true",
         },
     )
@@ -1054,6 +1083,12 @@ async def get_next_pair(request: Request):
     """Atomically return and reserve the next pending pair, or {done: true}."""
     _require_annotator(request)
     store = _get_store()
+    if store.get_setting("system_restart_required", "false") == "true":
+        raise HTTPException(
+            status_code=503,
+            detail="The learning pipeline is restarting after a base-model reset.",
+            headers={"Retry-After": "30"},
+        )
     pair = store.get_and_reserve_pair(duration_s=_RESERVATION_SECONDS)
     if pair is None:
         return JSONResponse(
@@ -1301,13 +1336,17 @@ async def admin_panel(request: Request):
         "queue_refill_batch": store.get_setting("queue_refill_batch", "50"),
         "queue_refill_status": store.get_setting("queue_refill_status", "idle"),
         "queue_refill_log": store.get_setting("queue_refill_log", ""),
-        "show_reference": store.get_setting("show_reference", "true"),
+        "show_reference": store.get_setting("show_reference", "false"),
         "show_wer": store.get_setting("show_wer", "true"),
         "asr_publication_status": store.get_setting("asr_publication_status", "not_ready"),
         "asr_publication_log": store.get_setting("asr_publication_log", ""),
         "asr_publication_id": store.get_setting("asr_publication_id", ""),
+        "system_restart_required": store.get_setting(
+            "system_restart_required", "false"
+        ),
     }
     stats = store.get_stats()
+    selected_policy_model = load_selected_policy_model(PROJECT_ROOT / "_outputs")
     new_actionable, training_threshold = training_trigger_progress(store)
     training_remaining = max(0, training_threshold - new_actionable)
     return templates.TemplateResponse(
@@ -1323,6 +1362,13 @@ async def admin_panel(request: Request):
             "settings": settings,
             "active_policy": _active_policy_view(store),
             "training_diagnostics": training_diagnostics,
+            "policy_models": list(available_policy_models()),
+            "selected_policy_model": selected_policy_model,
+            "runtime_policy_model_id": DEFAULT_PATHS.whisper_model_id,
+            "reset_preview": store.learning_reset_preview(),
+            "reset_blockers": store.learning_reset_blockers(),
+            "checkpoint_dir": DEFAULT_PATHS.checkpoints_dir,
+            "model_export_dir": str(PROJECT_ROOT / "_exports" / "models"),
             "inline_coordinator": _INLINE_COORDINATOR,
             "pipeline_steps": [
                 {"pl": "trening modelu nagrody", "en": "train reward model"},
@@ -1337,6 +1383,100 @@ async def admin_panel(request: Request):
             ],
         },
     )
+
+
+@app.post("/admin/system-model/reset")
+async def admin_system_model_reset(request: Request):
+    if not _is_admin(request):
+        raise HTTPException(status_code=403)
+    form = await request.form()
+    model_id = str(form.get("base_model_id", "")).strip()
+    try:
+        model = require_policy_model(model_id)
+    except ValueError as exc:
+        return _system_reset_error(request, str(exc), status_code=400)
+    expected_confirmation = f"RESET {model.key.upper()}"
+    if form.get("acknowledge") != "yes":
+        return _system_reset_error(
+            request,
+            "The destructive-reset acknowledgement is required.",
+            status_code=400,
+        )
+    if str(form.get("confirmation", "")).strip() != expected_confirmation:
+        return _system_reset_error(
+            request,
+            f"Type {expected_confirmation} to confirm the reset.",
+            status_code=400,
+        )
+
+    store = _get_store()
+    blockers = store.learning_reset_blockers()
+    if blockers:
+        return _system_reset_error(
+            request, "; ".join(blockers), status_code=409
+        )
+
+    output_root = PROJECT_ROOT / "_outputs"
+    previous_model = load_selected_policy_model(output_root)
+    save_selected_policy_model(output_root, model.model_id)
+    try:
+        await asyncio.to_thread(switch_asr_base_model, model.model_id)
+    except Exception as exc:
+        save_selected_policy_model(output_root, previous_model.model_id)
+        log.exception("ASR rejected the system model reset")
+        return _system_reset_error(
+            request,
+            "ASR could not activate the selected stock base model. "
+            "Wait for the ASR service to become ready and retry.",
+            status_code=503,
+        )
+    try:
+        store.reset_learning_state(model.model_id)
+        DEFAULT_PATHS.whisper_model_id = model.model_id
+        if _INLINE_COORDINATOR:
+            store.set_setting("system_restart_required", "false")
+    except Exception as exc:
+        save_selected_policy_model(output_root, previous_model.model_id)
+        try:
+            await asyncio.to_thread(switch_asr_base_model, previous_model.model_id)
+        except Exception:
+            log.exception("ASR rollback failed after pipeline reset error")
+        log.exception("System model reset failed")
+        return _system_reset_error(
+            request,
+            (
+                "The system-model reset failed. ASR rollback was attempted; "
+                "inspect service logs before retrying."
+            ),
+            status_code=503,
+        )
+    try:
+        await asyncio.to_thread(clear_managed_learning_files, DEFAULT_PATHS)
+    except Exception as exc:
+        log.exception("Learning state reset completed but artifact cleanup failed")
+        return _system_reset_error(
+            request,
+            (
+                "The database reset completed and the new base model is active, "
+                "but some unreferenced model files could not be removed."
+            ),
+            status_code=500,
+        )
+    return RedirectResponse("/admin?reset=completed", status_code=303)
+
+
+def _system_reset_error(
+    request: Request,
+    detail: str,
+    *,
+    status_code: int,
+) -> Response:
+    if "text/html" in request.headers.get("accept", ""):
+        return RedirectResponse(
+            f"/admin?reset_error={quote(detail)}",
+            status_code=303,
+        )
+    raise HTTPException(status_code=status_code, detail=detail)
 
 
 @app.get("/admin/diagnostics", response_class=HTMLResponse)
@@ -1639,7 +1779,45 @@ async def admin_tts(request: Request):
     from tts.provider import DEFAULT_PROVIDER_URL, profiles_for_url, is_local_provider, provider_for_url
 
     store = _get_store()
-    campaigns = await asyncio.to_thread(store.get_tts_campaigns)
+    provider_url = os.environ.get("TTS_BASE_URL", os.environ.get("TTS_PROVIDER_URL", DEFAULT_PROVIDER_URL))
+    profiles = profiles_for_url(provider_url)
+
+    def source_corpora():
+        counts = store.get_synthesis_source_counts()
+        return [
+            dict(corpus, eligible_texts=counts.get(corpus["id"], 0))
+            for corpus in store.get_corpora()
+            if corpus["active"]
+            and corpus["language"] == "pl"
+            and corpus["origin"] != "synthesized"
+        ]
+
+    def profile_availability():
+        available_profiles = {profile["id"] for profile in profiles}
+        if not is_local_provider(provider_url):
+            return available_profiles, None
+        try:
+            capabilities = provider_for_url(provider_url).capabilities()
+            available = {
+                (engine["id"], voice["id"])
+                for engine in capabilities["engines"]
+                for voice in engine["voices"]
+            }
+            return {
+                profile["id"]
+                for profile in profiles
+                if (profile["engine"], profile["voice"]) in available
+            }, None
+        except (OSError, ValueError, KeyError) as exc:
+            log.error("Local TTS capabilities unavailable: %s", exc)
+            return set(), "Local TTS API unavailable; no synthesis profiles can be queued."
+
+    campaigns, corpora, availability = await asyncio.gather(
+        asyncio.to_thread(store.get_tts_campaigns),
+        asyncio.to_thread(source_corpora),
+        asyncio.to_thread(profile_availability),
+    )
+    available_profiles, provider_error = availability
     selected_id = request.query_params.get("campaign_id")
     selected = next((c for c in campaigns if c["id"] == selected_id), None)
     if selected_id is not None and selected is None:
@@ -1652,27 +1830,11 @@ async def admin_tts(request: Request):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid page") from exc
     items = await asyncio.to_thread(store.get_tts_campaign_items, selected["id"], 25, (page - 1) * 25) if selected else []
-    corpora = [dict(c, eligible_texts=len(store.get_synthesis_source_utterances(c["id"])))
-               for c in store.get_corpora() if c["active"] and c["language"] == "pl"
-               and c["origin"] != "synthesized"]
     quality = await asyncio.to_thread(
         store.get_audio_quality, [item["audio_id"] for item in items if item["audio_id"]]
     )
     for score in quality.values():
         score["metrics"] = json.loads(score["metrics_json"]) if score["metrics_json"] else {}
-    provider_url = os.environ.get("TTS_BASE_URL", os.environ.get("TTS_PROVIDER_URL", DEFAULT_PROVIDER_URL))
-    profiles = profiles_for_url(provider_url)
-    available_profiles = {profile["id"] for profile in profiles}
-    provider_error = None
-    if is_local_provider(provider_url):
-        try:
-            capabilities = await asyncio.to_thread(provider_for_url(provider_url).capabilities)
-            available = {(engine["id"], voice["id"]) for engine in capabilities["engines"] for voice in engine["voices"]}
-            available_profiles = {profile["id"] for profile in profiles if (profile["engine"], profile["voice"]) in available}
-        except (OSError, ValueError, KeyError) as exc:
-            log.error("Local TTS capabilities unavailable: %s", exc)
-            available_profiles = set()
-            provider_error = "Local TTS API unavailable; no synthesis profiles can be queued."
     return templates.TemplateResponse(request, "tts_campaigns.html", {
         "campaigns": campaigns, "selected": selected, "items": items, "page": page,
         "profiles": profiles, "corpora": corpora,
@@ -2621,7 +2783,9 @@ async def admin_trigger_refill(request: Request):
         raise HTTPException(status_code=403)
     store = _get_store()
     conflict = None
-    if store.get_setting("queue_refill_status", "idle") in ("running", "queued"):
+    if store.get_setting("system_restart_required", "false") == "true":
+        conflict = "Pipeline restart required after the base-model reset."
+    elif store.get_setting("queue_refill_status", "idle") in ("running", "queued"):
         conflict = "Uzupełnianie już oczekuje lub trwa. / Queue refill is already pending or running."
     elif store.get_setting("training_status", "idle") == "running":
         conflict = "Trening trwa; uzupełnianie nastąpi później. / Training is running; refill will resume afterward."
@@ -2651,6 +2815,11 @@ async def admin_trigger_training(request: Request):
     if not _is_admin(request):
         raise HTTPException(status_code=403)
     store = _get_store()
+    if store.get_setting("system_restart_required", "false") == "true":
+        raise HTTPException(
+            status_code=409,
+            detail="Restart the pipeline services after the base-model reset.",
+        )
     if store.get_setting("training_status") == "running":
         raise HTTPException(status_code=409, detail="Training is already running.")
     store.set_setting("training_requested", "true")

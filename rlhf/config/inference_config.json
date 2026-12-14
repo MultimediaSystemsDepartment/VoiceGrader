@@ -1,5 +1,4 @@
 {
-  "model_id": "openai/whisper-large-v3",
   "device": "cuda",
   "torch_dtype": "float16",
   "attn_implementation": "sdpa",

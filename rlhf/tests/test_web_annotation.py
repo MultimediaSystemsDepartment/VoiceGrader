@@ -47,6 +47,16 @@ def test_admin_shows_scheduler_aligned_training_progress() -> None:
     assert "{{ training_remaining }} remaining" in template
 
 
+def test_system_model_selector_has_no_deployment_specific_recommendation() -> None:
+    template = (
+        ROOT / "web" / "templates" / "_system_model_reset.html"
+    ).read_text(encoding="utf-8").lower()
+
+    assert "demo recommended" not in template
+    assert "recommended_for_demo" not in template
+    assert 'request.query_params.get("reset_error")' in template
+
+
 def test_annotator_template_retries_while_refill_is_active() -> None:
     template = (ROOT / "web" / "templates" / "annotate.html").read_text(
         encoding="utf-8"

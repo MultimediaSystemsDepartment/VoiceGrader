@@ -2,6 +2,7 @@ name: voicegrader
 
 x-rlhf-volumes: &rlhf-volumes
   - ./_data/rlhf:/app/_data
+  - ./_exports/models:/app/_exports/models
   - rlhf_outputs:/app/_outputs
   - ./rlhf/default_paths.json:/app/default_paths.json
   - rlhf_model_cache:/root/.cache/huggingface

@@ -33,6 +33,29 @@ from scripts.coordinator import (
 from storage.feedback_store import FeedbackStore
 from utils.training_tuning import TrainingTuning
 
+
+def test_coordinator_reexecs_when_selected_base_model_changes(monkeypatch) -> None:
+    observed = {}
+    monkeypatch.delenv("VOICEGRADER_REEXEC_MODEL", raising=False)
+    monkeypatch.setattr(coordinator.sys, "argv", ["scripts/coordinator.py"])
+
+    def reexec(executable, arguments):
+        observed["executable"] = executable
+        observed["arguments"] = arguments
+        raise SystemExit(0)
+
+    monkeypatch.setattr(coordinator.os, "execv", reexec)
+
+    with pytest.raises(SystemExit):
+        coordinator._reload_for_selected_model("openai/whisper-medium")
+
+    assert observed["executable"] == coordinator.sys.executable
+    assert observed["arguments"][-1] == "scripts/coordinator.py"
+    assert coordinator.os.environ["VOICEGRADER_REEXEC_MODEL"] == (
+        "openai/whisper-medium"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

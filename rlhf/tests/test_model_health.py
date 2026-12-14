@@ -8,9 +8,21 @@ import pytest
 
 from rlhf.preference_data import human_preference_rows
 from evaluation.canary import CanaryBackfill
+from evaluation.evaluator import WhisperEvaluator
 from storage.feedback_store import FeedbackStore
 from storage.schema import AudioFile, CanaryEvaluation, CanarySet, ModelCheckpoint
 from tests.conftest import annotate, make_audio, make_pair, make_session
+
+
+def test_evaluation_fails_instead_of_scoring_missing_audio(monkeypatch) -> None:
+    def missing_audio(_path):
+        raise FileNotFoundError("missing")
+
+    monkeypatch.setattr("utils.audio.load_audio", missing_audio)
+    evaluator = WhisperEvaluator("model", SimpleNamespace())
+
+    with pytest.raises(RuntimeError, match="Unable to load 1 of 1"):
+        evaluator._transcribe_batch(["missing.wav"])
 
 
 def test_existing_001_database_upgrades_once(tmp_path: Path) -> None:

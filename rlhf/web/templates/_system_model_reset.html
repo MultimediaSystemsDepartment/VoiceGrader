@@ -1,0 +1,113 @@
+<section class="admin-section">
+  <h2>
+    <span class="lang-pl">Bazowy model Whisper i reset potoku</span>
+    <span class="lang-en">Whisper base model and pipeline reset</span>
+  </h2>
+  {% if request.query_params.get("reset") == "completed" %}
+  <p class="info-note" style="color:#166534">
+    <strong><span class="lang-pl">Reset zakończony.</span><span class="lang-en">Reset completed.</span></strong>
+    <span class="lang-pl"> ASR używa wybranego modelu bazowego. Koordynator przeładuje konfigurację i automatycznie uzupełni kolejkę.</span>
+    <span class="lang-en"> ASR is using the selected stock model. The coordinator will reload its configuration and refill the queue automatically.</span>
+  </p>
+  {% endif %}
+  {% if request.query_params.get("reset_error") %}
+  <p class="error-msg">{{ request.query_params.get("reset_error") }}</p>
+  {% endif %}
+  {% if settings.system_restart_required == "true" %}
+  <p class="info-note">
+    <span class="lang-pl">Potok uczenia czeka na przeładowanie koordynatora. Jeżeli serwis training nie działa, uruchom go, aby wznowić potok.</span>
+    <span class="lang-en">The learning pipeline is waiting for the coordinator to reload. If the training service is stopped, start it to resume the pipeline.</span>
+  </p>
+  {% endif %}
+  <p>
+    <strong><span class="lang-pl">Wybrany model:</span><span class="lang-en">Selected model:</span></strong>
+    {{ selected_policy_model.display_name }} (<code>{{ selected_policy_model.model_id }}</code>)
+  </p>
+  {% if runtime_policy_model_id != selected_policy_model.model_id %}
+  <p class="error-msg">
+    <span class="lang-pl">Bieżący proces RLHF nadal używa {{ runtime_policy_model_id }} i wymaga restartu.</span>
+    <span class="lang-en">This RLHF process still uses {{ runtime_policy_model_id }} and must restart.</span>
+  </p>
+  {% endif %}
+  <p class="info-note">
+    <span class="lang-pl">Zmiana modelu jest resetem destrukcyjnym. ASR przełącza się atomowo na model bazowy, a potok uczenia usuwa całą historię zależną od modelu.</span>
+    <span class="lang-en">Changing the model is a destructive reset. ASR atomically switches to the stock base model and the learning pipeline removes all model-relative history.</span>
+  </p>
+  <div class="admin-stats-grid" style="margin-top:0.8rem">
+    <div class="stat-box">
+      <div class="stat-value">{{ reset_preview.audio_files }}</div>
+      <div class="stat-label"><span class="lang-pl">Zachowane pliki audio</span><span class="lang-en">Audio files preserved</span></div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-value">{{ reset_preview.corpora }}</div>
+      <div class="stat-label"><span class="lang-pl">Zachowane korpusy</span><span class="lang-en">Corpora preserved</span></div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-value">{{ reset_preview.annotator_accounts }}</div>
+      <div class="stat-label"><span class="lang-pl">Zachowane konta</span><span class="lang-en">Accounts preserved</span></div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-value">{{ reset_preview.canary_items }}</div>
+      <div class="stat-label"><span class="lang-pl">Zachowane pozycje canary</span><span class="lang-en">Canary items preserved</span></div>
+    </div>
+    <div class="stat-box stat-box--warn">
+      <div class="stat-value">{{ reset_preview.annotations }}</div>
+      <div class="stat-label"><span class="lang-pl">Usuwane adnotacje</span><span class="lang-en">Annotations deleted</span></div>
+    </div>
+    <div class="stat-box stat-box--warn">
+      <div class="stat-value">{{ reset_preview.hypothesis_pairs }}</div>
+      <div class="stat-label"><span class="lang-pl">Usuwane pary</span><span class="lang-en">Pairs deleted</span></div>
+    </div>
+    <div class="stat-box stat-box--warn">
+      <div class="stat-value">{{ reset_preview.model_checkpoints }}</div>
+      <div class="stat-label"><span class="lang-pl">Usuwane checkpointy</span><span class="lang-en">Checkpoints deleted</span></div>
+    </div>
+    <div class="stat-box stat-box--warn">
+      <div class="stat-value">{{ reset_preview.canary_evaluations }}</div>
+      <div class="stat-label"><span class="lang-pl">Usuwane ewaluacje</span><span class="lang-en">Evaluations deleted</span></div>
+    </div>
+  </div>
+  <p class="info-note" style="margin-top:0.8rem">
+    <span class="lang-pl">Aby zachować model, skopiuj cały katalog checkpointu (nie tylko wagi) przed resetem:</span>
+    <span class="lang-en">To retain a model, copy its complete checkpoint directory (not only its weights) before resetting:</span>
+    <code>docker compose cp training:{{ checkpoint_dir }} {{ model_export_dir }}</code>
+  </p>
+  {% if reset_blockers %}
+  <p class="error-msg">
+    <strong><span class="lang-pl">Reset zablokowany:</span><span class="lang-en">Reset blocked:</span></strong>
+    {{ reset_blockers | join("; ") }}
+  </p>
+  {% endif %}
+  <form method="POST" action="/admin/system-model/reset" class="admin-form" id="system-model-reset-form">
+    <div class="form-field">
+      <label for="base_model_id">
+        <span class="lang-pl">Model bazowy po resecie</span>
+        <span class="lang-en">Base model after reset</span>
+      </label>
+      <select id="base_model_id" name="base_model_id" required>
+        {% for model in policy_models %}
+        <option value="{{ model.model_id }}" data-confirmation="RESET {{ model.key | upper }}"
+                {% if model.model_id == selected_policy_model.model_id %}selected{% endif %}>
+          {{ model.display_name }}
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+    <label class="checkbox-label">
+      <input type="checkbox" name="acknowledge" value="yes" required>
+      <span class="lang-pl">Rozumiem, że adnotacje, pary, treningi, ewaluacje i zarządzane checkpointy zostaną trwale usunięte.</span>
+      <span class="lang-en">I understand that annotations, pairs, runs, evaluations, and managed checkpoints will be permanently deleted.</span>
+    </label>
+    <div class="form-field" style="margin-top:0.8rem">
+      <label for="reset-confirmation">
+        <span class="lang-pl">Wpisz <code id="reset-confirmation-label"></code></span>
+        <span class="lang-en">Type <code id="reset-confirmation-label-en"></code></span>
+      </label>
+      <input id="reset-confirmation" name="confirmation" type="text" autocomplete="off" required>
+    </div>
+    <button type="submit" class="btn-trigger" {% if reset_blockers %}disabled{% endif %}>
+      <span class="lang-pl">Przełącz model i zresetuj potok</span>
+      <span class="lang-en">Switch model and reset pipeline</span>
+    </button>
+  </form>
+</section>

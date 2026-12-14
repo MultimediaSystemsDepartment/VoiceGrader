@@ -678,6 +678,21 @@ def main() -> None:
     log.info("Coordinator starting. Poll interval: %d s", POLL_INTERVAL)
 
     store = FeedbackStore(DEFAULT_PATHS.db_path)
+    configured_base_model = store.get_setting("policy_base_model_id", "")
+    restart_required = (
+        store.get_setting("system_restart_required", "false") == "true"
+    )
+    if restart_required and configured_base_model == DEFAULT_PATHS.whisper_model_id:
+        store.set_setting("system_restart_required", "false")
+        restart_required = False
+        log.info(
+            "Coordinator restarted on selected base model %s.",
+            DEFAULT_PATHS.whisper_model_id,
+        )
+    elif configured_base_model and configured_base_model != DEFAULT_PATHS.whisper_model_id:
+        if args.once:
+            raise SystemExit(2)
+        _reload_for_selected_model(configured_base_model)
     policy_checkpoint = resolve_active_policy_checkpoint(
         store, Path(DEFAULT_PATHS.checkpoints_dir), _PROJECT_ROOT,
         base_model_id=DEFAULT_PATHS.whisper_model_id,
@@ -711,6 +726,21 @@ def main() -> None:
     while True:
         try:
             update_coordinator_heartbeat(store)
+            configured_base_model = store.get_setting("policy_base_model_id", "")
+            restart_required = (
+                store.get_setting("system_restart_required", "false") == "true"
+            )
+            if (
+                configured_base_model
+                and configured_base_model != DEFAULT_PATHS.whisper_model_id
+            ):
+                _reload_for_selected_model(configured_base_model)
+            if restart_required:
+                store.set_setting("system_restart_required", "false")
+                log.info(
+                    "Pipeline reset completed on base model %s.",
+                    DEFAULT_PATHS.whisper_model_id,
+                )
             trigger, reason = check_trigger(store)
             if trigger:
                 log.info("Training triggered: %s", reason)
@@ -748,6 +778,22 @@ def main() -> None:
             log.error("Coordinator poll error: %s", exc, exc_info=True)
 
         time.sleep(POLL_INTERVAL)
+
+
+def _reload_for_selected_model(configured_base_model: str) -> None:
+    marker = os.environ.get("VOICEGRADER_REEXEC_MODEL", "")
+    if marker == configured_base_model:
+        raise RuntimeError(
+            "Coordinator reload did not apply the selected base model "
+            f"{configured_base_model}"
+        )
+    log.info(
+        "Reloading coordinator from %s to selected base model %s.",
+        DEFAULT_PATHS.whisper_model_id,
+        configured_base_model,
+    )
+    os.environ["VOICEGRADER_REEXEC_MODEL"] = configured_base_model
+    os.execv(sys.executable, [sys.executable, *sys.argv])
 
 
 if __name__ == "__main__":

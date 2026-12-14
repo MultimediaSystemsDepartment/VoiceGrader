@@ -29,7 +29,11 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from .config import RLHFConfig
-from .dataset import WhisperRLHFCollator, WhisperRLHFDataset
+from .dataset import (
+    WhisperRLHFCollator,
+    WhisperRLHFDataset,
+    sequence_logps_from_logits,
+)
 from .reference_model import ReferenceWhisper
 from .preference_data import build_dpo_rows
 from utils.torch_runtime import configure_torch_runtime, use_fused_optimizer
@@ -436,13 +440,4 @@ def _compute_logps_from_logits(
     Returns:
         (B,) summed log-probs (higher = more likely).
     """
-    shift_logits = logits[:, :-1, :].contiguous()  # (B, T-1, V)
-    shift_labels = labels[:, 1:].contiguous()  # (B, T-1)
-
-    log_probs = F.log_softmax(shift_logits, dim=-1)
-    gathered = log_probs.gather(2, shift_labels.clamp(min=0).unsqueeze(2)).squeeze(
-        2
-    )  # (B, T-1)
-
-    mask = (shift_labels != -100).float()
-    return (gathered * mask).sum(dim=1)  # (B,)
+    return sequence_logps_from_logits(logits, labels)
