@@ -205,6 +205,9 @@ def test_frozen_canary_transcript_is_immutable(store: FeedbackStore) -> None:
     with pytest.raises(ValueError, match="running"):
         store.unfreeze_canary_set(canary_set.id)
     store.set_setting("wer_monitor_evaluation_status", "queued")
+    with pytest.raises(ValueError, match="queued"):
+        store.unfreeze_canary_set(canary_set.id)
+    store.set_setting("wer_monitor_evaluation_status", "completed")
 
     revision_id = store.unfreeze_canary_set(canary_set.id)
     reopened = store.get_canary_sets()[0]
@@ -230,6 +233,7 @@ def test_canary_item_reroll_excludes_faulty_audio_and_preserves_history(
     )
     store.save_canary_transcript(original_item.id, "tekst wzorcowy")
     store.freeze_canary_set(canary_set.id)
+    store.set_setting("wer_monitor_evaluation_status", "completed")
     revision_id = store.unfreeze_canary_set(canary_set.id)
     draft_item = store.get_canary_items(revision_id)[0]
 
@@ -273,11 +277,42 @@ def test_monitor_removal_deletes_drafts_but_archives_locked_history(
     replacement_item = store.create_canary_set(replacement)[0]
     store.save_canary_transcript(replacement_item.id, "tekst wzorcowy")
     store.freeze_canary_set(replacement.id)
+    store.set_setting("wer_monitor_evaluation_status", "completed")
     store.set_promotion_gate_canary_set(replacement.id)
 
     assert store.remove_canary_set(locked.id) == "archived"
     assert store.get_canary_set(locked.id)["status"] == "retired"
     assert store.get_canary_items(locked.id)[0]["id"] == locked_item.id
+
+    checkpoint = store.register_model_checkpoint(
+        ModelCheckpoint.new("base:deletion-test", "base", provenance="discovered")
+    )
+    evaluation = store.get_or_create_canary_evaluation(
+        CanaryEvaluation.new(locked.id, checkpoint["id"], "deletion-profile")
+    )
+    store.insert_canary_prediction(
+        "deletion-prediction", evaluation["id"], locked_item.id, "hipoteza", "{}"
+    )
+    store.complete_canary_evaluation(evaluation["id"], "{}")
+
+    store.delete_canary_set(locked.id)
+
+    assert store.get_canary_set(locked.id) is None
+    assert store.get_canary_evaluations(locked.id) == []
+    assert locked_item.audio_id in {
+        audio.id for audio in store.get_random_audio_files(100, seed=1)
+    }
+
+
+def test_promotion_gate_cannot_be_permanently_deleted(store: FeedbackStore) -> None:
+    make_audio(store, "audio/protected-gate.wav")
+    monitor = CanarySet.new("Protected", 9, "random_unannotated", target_size=1)
+    item = store.create_canary_set(monitor)[0]
+    store.save_canary_transcript(item.id, "tekst wzorcowy")
+    store.freeze_canary_set(monitor.id)
+
+    with pytest.raises(ValueError, match="another promotion gate"):
+        store.delete_canary_set(monitor.id)
 
 
 def test_canary_evaluation_claim_is_atomic_and_preserves_running_predictions(
@@ -341,6 +376,7 @@ def test_promotion_gate_is_explicit_and_does_not_follow_newest_monitor(
     assert store.get_ready_canary_set()["id"] == monitors[1].id
     assert store.get_promotion_gate_canary_set()["id"] == monitors[0].id
 
+    store.set_setting("wer_monitor_evaluation_status", "completed")
     store.set_promotion_gate_canary_set(monitors[1].id)
 
     assert store.get_promotion_gate_canary_set()["id"] == monitors[1].id
@@ -446,10 +482,12 @@ def test_canary_backfill_discovers_persists_warns_and_reuses_cache(
     first_profile_hashes = {
         row["profile_hash"] for row in store.get_canary_evaluations(canary_set.id)
     }
+    store.set_setting("wer_monitor_evaluation_status", "completed")
     revision_id = store.unfreeze_canary_set(canary_set.id)
     revised_items = store.get_canary_items(revision_id)
     store.save_canary_transcript(revised_items[0]["id"], "zmieniony tekst wzorcowy")
     store.freeze_canary_set(revision_id)
+    store.set_setting("wer_monitor_evaluation_status", "completed")
     store.set_promotion_gate_canary_set(revision_id)
     third_results = backfill.run()
 

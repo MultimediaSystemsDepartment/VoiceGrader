@@ -9,7 +9,11 @@ from pathlib import Path, PurePosixPath
 from uuid import UUID, uuid4
 
 from evaluation.canary import evaluation_profile_hash
-from evaluation.model_health import paired_bootstrap_corpus_wer
+from evaluation.model_health import (
+    aggregate_metrics,
+    paired_bootstrap_corpus_wer,
+    paired_bootstrap_corpus_wer_effect_drift,
+)
 from utils.audio import load_audio
 from utils.policy_checkpoint import validate_policy_checkpoint
 
@@ -131,38 +135,161 @@ def convert_adapter(source: Path, base_model_id: str, merged: Path, converted: P
     ).convert(str(converted), quantization="float16")
 
 
-def validate_conversion(store, monitor: dict, evaluation: dict, converted: Path) -> dict:
+def convert_base_model(base_model_id: str, converted: Path) -> None:
+    from ctranslate2.converters import TransformersConverter
+
+    TransformersConverter(
+        base_model_id,
+        copy_files=["tokenizer.json", "preprocessor_config.json"],
+    ).convert(str(converted), quantization="float16")
+
+
+def publication_reference_evaluation(
+    store,
+    checkpoint: dict,
+    monitor: dict,
+    evaluation: dict,
+) -> dict:
+    activation = next(
+        (
+            row
+            for row in store.get_policy_activations()
+            if row["new_checkpoint_id"] == checkpoint["id"]
+            and row["reason"] == "automatic"
+        ),
+        None,
+    )
+    if activation is None:
+        raise ValueError("Published policy has no automatic activation lineage")
+    previous_checkpoint_id = activation.get("previous_checkpoint_id")
+    matches = [
+        row
+        for row in store.get_canary_evaluations(monitor["id"])
+        if row["profile_hash"] == evaluation["profile_hash"]
+        and row["status"] == "completed"
+        and (
+            row["checkpoint_id"] == previous_checkpoint_id
+            if previous_checkpoint_id
+            else row["stage"] == "base"
+        )
+    ]
+    if not matches:
+        raise ValueError(
+            "Published policy lacks its reference evaluation on this WER Monitor"
+        )
+    return matches[-1]
+
+
+def convert_reference_model(
+    evaluation: dict,
+    base_model_id: str,
+    merged: Path,
+    converted: Path,
+) -> None:
+    if evaluation["stage"] == "base":
+        convert_base_model(base_model_id, converted)
+        return
+    checkpoint_path = evaluation.get("checkpoint_path")
+    if not checkpoint_path:
+        raise ValueError("Reference adapter checkpoint is unavailable")
+    convert_adapter(Path(checkpoint_path), base_model_id, merged, converted)
+
+
+def _converted_hypotheses(items: list[dict], converted: Path) -> list[str]:
     from faster_whisper import WhisperModel
 
-    items = store.get_canary_items(monitor["id"])
-    predictions = {
-        row["canary_item_id"]: row["hypothesis"]
-        for row in store.get_canary_predictions(evaluation["id"])
-    }
-    if not items or any(item["id"] not in predictions for item in items):
-        raise ValueError("Source evaluation is missing WER Monitor predictions")
-    model = WhisperModel(str(converted), device="cuda", compute_type="float16",
-                         local_files_only=True)
-    references, source_hypotheses, converted_hypotheses = [], [], []
+    model = WhisperModel(
+        str(converted),
+        device="cuda",
+        compute_type="float16",
+        local_files_only=True,
+    )
+    hypotheses = []
     for item in items:
         waveform, _ = load_audio(item["file_path"])
         segments, _ = model.transcribe(
-            waveform, language="pl", task="transcribe", beam_size=5, temperature=0,
-            condition_on_previous_text=False, vad_filter=False,
+            waveform,
+            language="pl",
+            task="transcribe",
+            beam_size=5,
+            temperature=0,
+            condition_on_previous_text=False,
+            vad_filter=False,
         )
-        references.append(item["transcript"])
-        source_hypotheses.append(predictions[item["id"]])
-        converted_hypotheses.append(" ".join(segment.text.strip() for segment in segments))
-    delta = paired_bootstrap_corpus_wer(
-        references, source_hypotheses, converted_hypotheses,
+        hypotheses.append(" ".join(segment.text.strip() for segment in segments))
+    del model
+    return hypotheses
+
+
+def validate_conversion(
+    store,
+    monitor: dict,
+    reference_evaluation: dict,
+    candidate_evaluation: dict,
+    reference_converted: Path,
+    candidate_converted: Path,
+) -> dict:
+    items = store.get_canary_items(monitor["id"])
+    reference_predictions = {
+        row["canary_item_id"]: row["hypothesis"]
+        for row in store.get_canary_predictions(reference_evaluation["id"])
+    }
+    candidate_predictions = {
+        row["canary_item_id"]: row["hypothesis"]
+        for row in store.get_canary_predictions(candidate_evaluation["id"])
+    }
+    if not items or any(
+        item["id"] not in reference_predictions
+        or item["id"] not in candidate_predictions
+        for item in items
+    ):
+        raise ValueError("Source evaluation is missing WER Monitor predictions")
+    references = [item["transcript"] for item in items]
+    source_reference = [reference_predictions[item["id"]] for item in items]
+    source_candidate = [candidate_predictions[item["id"]] for item in items]
+    runtime_reference = _converted_hypotheses(items, reference_converted)
+    runtime_candidate = _converted_hypotheses(items, candidate_converted)
+    runtime_comparison = paired_bootstrap_corpus_wer(
+        references,
+        runtime_reference,
+        runtime_candidate,
     )
-    if not math.isfinite(delta["ci_high"]) or delta["ci_high"] > 0.01:
-        raise ValueError("Converted model failed the paired WER preservation check")
-    return {"n_clips": len(items), "device": "cuda", "compute_type": "float16", **delta}
+    preservation = paired_bootstrap_corpus_wer_effect_drift(
+        references,
+        source_reference,
+        source_candidate,
+        runtime_reference,
+        runtime_candidate,
+    )
+    for name, result in (
+        ("runtime non-regression", runtime_comparison),
+        ("learned-effect preservation", preservation),
+    ):
+        if not math.isfinite(result["ci_high"]) or result["ci_high"] > 0.01:
+            raise ValueError(
+                f"Converted model failed {name}: "
+                f"delta={result['delta']:+.4f}, "
+                f"95% CI=[{result['ci_low']:+.4f}, {result['ci_high']:+.4f}]"
+            )
+    return {
+        "n_clips": len(items),
+        "device": "cuda",
+        "compute_type": "float16",
+        "reference_checkpoint_id": reference_evaluation["checkpoint_id"],
+        "source_reference": aggregate_metrics(references, source_reference),
+        "source_candidate": aggregate_metrics(references, source_candidate),
+        "runtime_reference": aggregate_metrics(references, runtime_reference),
+        "runtime_candidate": aggregate_metrics(references, runtime_candidate),
+        "runtime_comparison": runtime_comparison,
+        "effect_preservation": preservation,
+    }
 
 
 def publish_approved_model(store, paths) -> dict:
     checkpoint, monitor, evaluation = approved_policy(store, paths)
+    reference_evaluation = publication_reference_evaluation(
+        store, checkpoint, monitor, evaluation
+    )
     source = Path(checkpoint["checkpoint_path"])
     source_digest = _adapter_digest(source)
     previous = read_current_publication(paths)
@@ -180,7 +307,21 @@ def publish_approved_model(store, paths) -> dict:
         converted = staging / "converted"
         convert_adapter(source, paths.whisper_model_id,
                         staging / "merged", converted)
-        validation = validate_conversion(store, monitor, evaluation, converted)
+        reference_converted = staging / "reference-converted"
+        convert_reference_model(
+            reference_evaluation,
+            paths.whisper_model_id,
+            staging / "reference-merged",
+            reference_converted,
+        )
+        validation = validate_conversion(
+            store,
+            monitor,
+            reference_evaluation,
+            evaluation,
+            reference_converted,
+            converted,
+        )
         if approved_policy(store, paths)[:2] != (checkpoint, monitor):
             raise RuntimeError("Deployed policy or WER Monitor changed during conversion")
         if _adapter_digest(source) != source_digest:

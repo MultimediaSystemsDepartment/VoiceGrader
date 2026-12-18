@@ -50,6 +50,7 @@
       <form method="POST" action="/admin/canary/create" class="canary-create-form">
         <label><span class="lang-pl">Nazwa</span><span class="lang-en">Name</span><input type="text" name="name" value="Model Evaluation {{ monitor_count + 1 }}" required></label>
         <label><span class="lang-pl">Ziarno</span><span class="lang-en">Seed</span><input type="number" name="seed" value="42" required></label>
+        <label><span class="lang-pl">Liczba nagrań</span><span class="lang-en">Number of clips</span><input type="number" name="target_size" value="40" min="1" max="1000" required></label>
         <button type="submit" class="btn-secondary"><span class="lang-pl">Utwórz</span><span class="lang-en">Create</span></button>
       </form>
     </details>
@@ -60,8 +61,8 @@
     <div>
       <h1><span class="lang-pl">Utwórz stabilny punkt odniesienia</span><span class="lang-en">Create a stable reference point</span></h1>
       <p class="info-note">
-        <span class="lang-pl">System wylosuje 40 nieadnotowanych nagrań i natychmiast wyłączy je ze wszystkich ścieżek uczenia.</span>
-        <span class="lang-en">The system will select 40 unannotated clips and immediately exclude them from every learning path.</span>
+        <span class="lang-pl">System wylosuje podaną liczbę nieadnotowanych nagrań i natychmiast wyłączy je ze wszystkich ścieżek uczenia.</span>
+        <span class="lang-en">The system will select the requested number of unannotated clips and immediately exclude them from every learning path.</span>
       </p>
     </div>
     <form method="POST" action="/admin/canary/create" class="canary-create-form">
@@ -71,8 +72,11 @@
       <label><span class="lang-pl">Ziarno losowania</span><span class="lang-en">Random seed</span>
         <input type="number" name="seed" value="42" required>
       </label>
+      <label><span class="lang-pl">Liczba nagrań</span><span class="lang-en">Number of clips</span>
+        <input type="number" name="target_size" value="40" min="1" max="1000" required>
+      </label>
       <button type="submit" class="btn-trigger">
-        <span class="lang-pl">Wylosuj 40 nagrań</span><span class="lang-en">Select 40 clips</span>
+        <span class="lang-pl">Utwórz zbiór oceny</span><span class="lang-en">Create evaluation set</span>
       </button>
     </form>
   </section>
@@ -106,19 +110,26 @@
     </div>
   </section>
 
-  {% if active_set.status != 'retired' %}
   <div class="canary-remove-row">
     {% if active_set.is_promotion_gate %}
-    <span class="gate-protection-note"><span class="lang-pl">Wybierz inną bramę promocji przed archiwizacją tego zbioru.</span><span class="lang-en">Choose another promotion gate before archiving this set.</span></span>
+    <span class="gate-protection-note"><span class="lang-pl">Wybierz inną bramę promocji przed archiwizacją lub usunięciem tego zbioru.</span><span class="lang-en">Choose another promotion gate before archiving or deleting this set.</span></span>
     {% else %}
+    {% if active_set.status != 'retired' %}
     <form method="POST" action="/admin/canary/remove/{{ active_set.id }}" onsubmit="return confirm('{% if active_set.status == 'collecting' %}Delete this editable draft permanently? Its unused clips will return to the eligible pool.{% else %}Archive this locked monitor? Evaluation history will be preserved.{% endif %}')">
       <button type="submit" class="btn-destructive">
         {% if active_set.status == 'collecting' %}<span class="lang-pl">Usuń wersję roboczą</span><span class="lang-en">Delete draft</span>{% else %}<span class="lang-pl">Archiwizuj zbiór</span><span class="lang-en">Archive evaluation set</span>{% endif %}
       </button>
     </form>
     {% endif %}
+    {% if active_set.status != 'collecting' %}
+    <form method="POST" action="/admin/canary/delete/{{ active_set.id }}" onsubmit="return confirm('Permanently delete this evaluation set and all of its evaluation history? This cannot be undone.')">
+      <button type="submit" class="btn-destructive">
+        <span class="lang-pl">Usuń trwale</span><span class="lang-en">Delete permanently</span>
+      </button>
+    </form>
+    {% endif %}
+    {% endif %}
   </div>
-  {% endif %}
 
   {% if bulk_result.bulk_copied is not none %}
   <section class="canary-bulk-result" role="status">
@@ -147,9 +158,16 @@
         <span class="lang-pl">Stan: <strong>{{ evaluation_status }}</strong>{% if evaluation_log %} &middot; {{ evaluation_log }}{% endif %}</span>
         <span class="lang-en">Status: <strong>{{ evaluation_status }}</strong>{% if evaluation_log %} &middot; {{ evaluation_log }}{% endif %}</span>
       </p>
+      {% if evaluation_in_progress %}
+      <p class="info-note">
+        <span class="lang-pl">Ewaluacja działa automatycznie w tle. Nie jest wymagane uruchamianie skryptu ani zmiana konfiguracji.</span>
+        <span class="lang-en">Evaluation is running automatically in the background. No script or configuration change is required.</span>
+        {% if evaluation_current_model %}<br><code>{{ evaluation_current_model }}</code> &middot; {{ evaluation_processed_clips }} / {{ active_set.target_size }} clips{% endif %}
+      </p>
+      {% endif %}
     </div>
     <div class="canary-frozen-actions">
-      {% if evaluation_status != 'running' %}
+      {% if not evaluation_in_progress %}
       <form method="POST" action="/admin/canary/evaluate/{{ active_set.id }}">
         <button type="submit" class="btn-secondary"><span class="lang-pl">Oceń teraz / ponów</span><span class="lang-en">Evaluate now / retry</span></button>
       </form>

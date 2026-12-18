@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  {% if evaluation_in_progress %}<meta http-equiv="refresh" content="5">{% endif %}
   <title>ASR model fine-tuning service (RLHF) &mdash; Models &amp; Publishing</title>
   <link rel="stylesheet" href="/static/style.css?v=20260802-2">
   <script src="/static/i18n.js"></script>
@@ -46,6 +47,39 @@
       <span class="lang-pl">Ocena modelu</span><span class="lang-en">Model Evaluation</span>
     </a>
   </div>
+
+  {% if evaluation_in_progress %}
+  <section class="evaluation-progress-panel" aria-live="polite">
+    <div class="evaluation-progress-heading">
+      <div>
+        <span class="evaluation-spinner" aria-hidden="true"></span>
+        <strong>
+          {% if evaluation_status == "queued" %}
+          <span class="lang-pl">Ewaluacja oczekuje w kolejce</span><span class="lang-en">Evaluation is queued</span>
+          {% else %}
+          <span class="lang-pl">Automatyczna ewaluacja jest w toku</span><span class="lang-en">Automatic evaluation is running</span>
+          {% endif %}
+        </strong>
+      </div>
+      <span>{{ evaluation_completed_models }} <span class="lang-pl">ukończonych modeli</span><span class="lang-en">models completed</span></span>
+    </div>
+    <p>
+      <span class="lang-pl">Proces działa w tle. Nie uruchamiaj skryptu ręcznie ani nie zmieniaj modelu lub zbioru oceny do czasu zakończenia.</span>
+      <span class="lang-en">The background worker owns this job. Do not run a script manually or change the model or evaluation set until it finishes.</span>
+    </p>
+    {% if evaluation_current_model %}
+    <div class="evaluation-progress-detail">
+      <code>{{ evaluation_current_model }}</code>
+      <strong>{{ evaluation_processed_clips }} / {{ canary_set.target_size }} clips</strong>
+    </div>
+    <div class="progress-track" aria-label="Current model evaluation progress">
+      <div class="progress-fill" style="width: {{ (evaluation_processed_clips / canary_set.target_size * 100) | round }}%"></div>
+    </div>
+    {% endif %}
+    {% if evaluation_log %}<small>{{ evaluation_log }}</small>{% endif %}
+    <small><span class="lang-pl">Ta strona odświeża się automatycznie.</span><span class="lang-en">This page refreshes automatically.</span></small>
+  </section>
+  {% endif %}
 
   <section class="active-policy-banner">
     <div>
@@ -106,8 +140,13 @@
   </section>
   {% elif not completed %}
   <section class="health-empty">
-    <h2><span class="lang-pl">Oczekiwanie na ocenę</span><span class="lang-en">Awaiting evaluation</span></h2>
-    <p><code>py -3.12 run_evaluate_canary.py</code></p>
+    {% if evaluation_status == "failed" %}
+    <h2><span class="lang-pl">Ewaluacja nie powiodła się</span><span class="lang-en">Evaluation failed</span></h2>
+    <p>{{ evaluation_log }}</p>
+    {% elif not evaluation_in_progress %}
+    <h2><span class="lang-pl">Brak wyników ewaluacji</span><span class="lang-en">No evaluation results yet</span></h2>
+    <p><span class="lang-pl">Zablokowanie zbioru automatycznie dodaje ewaluację do kolejki. Możesz ją również ponowić na stronie Ocena modelu.</span><span class="lang-en">Locking an evaluation set queues evaluation automatically. You can also retry it from the Model Evaluation page.</span></p>
+    {% endif %}
   </section>
   {% else %}
   <section class="health-summary">
@@ -171,7 +210,7 @@
             <td>
               {% if evaluation.is_active %}
               <strong class="active-policy-current"><span class="lang-pl">Wdrożony</span><span class="lang-en">Deployed</span></strong>
-              {% elif evaluation.stage != "base" %}
+              {% elif evaluation.stage != "base" and not evaluation_in_progress %}
               <form method="POST" action="/admin/model-health/rollback/{{ evaluation.checkpoint_id }}" onsubmit="return confirm('Activate this checkpoint?')">
                 <button class="btn-secondary" type="submit"><span class="lang-pl">Przywróć</span><span class="lang-en">Rollback</span></button>
               </form>

@@ -97,6 +97,8 @@ _RESERVATION_SECONDS = int(os.environ.get("PAIR_RESERVATION_SECONDS", "300"))  #
 _CLEANUP_INTERVAL_SECONDS = 60
 _SESSION_TIMEOUT_SECONDS = 120  # sessions not seen within 2 min are considered inactive
 _QUEUE_REFILL_POLL_INTERVAL = int(os.environ.get("QUEUE_REFILL_POLL_INTERVAL", "60"))
+_DEFAULT_CANARY_SIZE = 40
+_MAX_CANARY_SIZE = 1000
 
 # ---------------------------------------------------------------------------
 # Password-based admin authentication
@@ -1599,6 +1601,47 @@ async def admin_diagnostics_delete(request: Request, run_id: str):
     return RedirectResponse("/admin/diagnostics?requested=delete", status_code=303)
 
 
+def _wer_monitor_evaluation_view(
+    store: FeedbackStore,
+    canary_set_id: str,
+    evaluations: list[dict] | None = None,
+) -> dict:
+    rows = evaluations if evaluations is not None else store.get_canary_evaluations(
+        canary_set_id
+    )
+    requested_set_id = store.get_setting(
+        "wer_monitor_evaluation_canary_set_id", ""
+    )
+    current = next(
+        (row for row in rows if row["status"] == "running"),
+        next((row for row in rows if row["status"] == "queued"), None),
+    )
+    if requested_set_id == canary_set_id:
+        status = store.get_setting("wer_monitor_evaluation_status", "idle")
+        log_message = store.get_setting("wer_monitor_evaluation_log", "")
+    elif current:
+        status = current["status"]
+        log_message = ""
+    else:
+        status = "completed" if any(
+            row["status"] == "completed" for row in rows
+        ) else "idle"
+        log_message = ""
+    processed_clips = (
+        len(store.get_canary_predictions(current["id"]))
+        if current and current["status"] == "running"
+        else 0
+    )
+    return {
+        "status": status,
+        "log": log_message,
+        "in_progress": status in {"queued", "running"},
+        "completed_models": sum(row["status"] == "completed" for row in rows),
+        "current_model": current["model_key"] if current else "",
+        "processed_clips": processed_clips,
+    }
+
+
 @app.get("/admin/canary", response_class=HTMLResponse)
 async def admin_canary(request: Request):
     if not _is_admin(request):
@@ -1628,6 +1671,9 @@ async def admin_canary(request: Request):
         key: request.query_params.get(key)
         for key in ("bulk_copied", "bulk_completed", "bulk_missing")
     }
+    evaluation_view = (
+        _wer_monitor_evaluation_view(store, active_set["id"]) if active_set else {}
+    )
     return templates.TemplateResponse(
         request,
         "canary.html",
@@ -1643,10 +1689,16 @@ async def admin_canary(request: Request):
             "current_item": current_item,
             "provenance_counts": provenance_counts,
             "bulk_result": bulk_result,
-            "evaluation_status": store.get_setting(
-                "wer_monitor_evaluation_status", "idle"
+            "evaluation_status": evaluation_view.get("status", "idle"),
+            "evaluation_log": evaluation_view.get("log", ""),
+            "evaluation_in_progress": evaluation_view.get("in_progress", False),
+            "evaluation_completed_models": evaluation_view.get(
+                "completed_models", 0
             ),
-            "evaluation_log": store.get_setting("wer_monitor_evaluation_log", ""),
+            "evaluation_current_model": evaluation_view.get("current_model", ""),
+            "evaluation_processed_clips": evaluation_view.get(
+                "processed_clips", 0
+            ),
             "promotion_gate_id": (store.get_promotion_gate_canary_set() or {}).get(
                 "id"
             ),
@@ -2287,6 +2339,18 @@ async def admin_model_health(request: Request):
     if canary_set is None:
         canary_set = store.get_promotion_gate_canary_set()
     evaluations = store.get_canary_evaluations(canary_set["id"]) if canary_set else []
+    evaluation_view = (
+        _wer_monitor_evaluation_view(store, canary_set["id"], evaluations)
+        if canary_set
+        else {
+            "status": "idle",
+            "log": "",
+            "in_progress": False,
+            "completed_models": 0,
+            "current_model": "",
+            "processed_clips": 0,
+        }
+    )
     completed = []
     for evaluation in evaluations:
         if evaluation["status"] != "completed" or not evaluation["aggregate_json"]:
@@ -2392,6 +2456,7 @@ async def admin_model_health(request: Request):
         active_policy
         and publication_evaluation
         and store.get_setting("training_status", "idle") != "running"
+        and not evaluation_view["in_progress"]
     )
 
     selected_id = request.query_params.get("evaluation_id")
@@ -2467,6 +2532,12 @@ async def admin_model_health(request: Request):
             "publication_allowed": publication_allowed,
             "publication_notice": request.query_params.get("publication"),
             "queue_refill_status": store.get_setting("queue_refill_status", "idle"),
+            "evaluation_status": evaluation_view["status"],
+            "evaluation_log": evaluation_view["log"],
+            "evaluation_in_progress": evaluation_view["in_progress"],
+            "evaluation_completed_models": evaluation_view["completed_models"],
+            "evaluation_current_model": evaluation_view["current_model"],
+            "evaluation_processed_clips": evaluation_view["processed_clips"],
             "selected": selected,
             "predictions": predictions,
             "activations": store.get_policy_activations(),
@@ -2487,6 +2558,14 @@ async def admin_model_health_publish_latest(request: Request):
     if not _is_admin(request):
         raise HTTPException(status_code=403)
     store = _get_store()
+    if store.get_setting("wer_monitor_evaluation_status", "idle") in {
+        "queued",
+        "running",
+    }:
+        raise HTTPException(
+            status_code=409,
+            detail="Wait for the running model evaluation before publishing",
+        )
     if store.get_setting("training_status", "idle") == "running":
         raise HTTPException(
             status_code=409,
@@ -2549,6 +2628,14 @@ async def admin_model_health_rollback(request: Request, checkpoint_id: str):
     if not _is_admin(request):
         raise HTTPException(status_code=403)
     store = _get_store()
+    if store.get_setting("wer_monitor_evaluation_status", "idle") in {
+        "queued",
+        "running",
+    }:
+        raise HTTPException(
+            status_code=409,
+            detail="Wait for the running model evaluation before rollback",
+        )
     if store.get_setting("training_status", "idle") == "running":
         raise HTTPException(
             status_code=409,
@@ -2573,6 +2660,24 @@ async def admin_model_health_rollback(request: Request, checkpoint_id: str):
     return RedirectResponse("/admin/model-health", status_code=303)
 
 
+@app.post("/admin/asr-publication/retry")
+async def admin_retry_asr_publication(request: Request):
+    if not _is_admin(request):
+        raise HTTPException(status_code=403)
+    store = _get_store()
+    if store.get_setting("training_status", "idle") == "running":
+        raise HTTPException(
+            status_code=409,
+            detail="Wait for the running training pipeline before publication",
+        )
+    if store.get_setting("asr_publication_status", "idle") == "running":
+        raise HTTPException(status_code=409, detail="ASR publication is already running")
+    store.set_setting("asr_publication_attempted_identity", "")
+    store.set_setting("asr_publication_status", "queued")
+    store.set_setting("asr_publication_log", "Retry queued; waiting for coordinator")
+    return RedirectResponse("/admin", status_code=303)
+
+
 @app.post("/admin/canary/create")
 async def admin_create_canary(request: Request):
     if not _is_admin(request):
@@ -2580,13 +2685,22 @@ async def admin_create_canary(request: Request):
     form = await request.form()
     name = str(form.get("name", "Model Evaluation 1")).strip() or "Model Evaluation 1"
     seed_raw = str(form.get("seed", "42")).strip()
+    size_raw = str(form.get("target_size", _DEFAULT_CANARY_SIZE)).strip()
     if not seed_raw.lstrip("-").isdigit():
         raise HTTPException(status_code=400, detail="Seed must be an integer")
+    if (
+        not size_raw.isdigit()
+        or not 1 <= int(size_raw) <= _MAX_CANARY_SIZE
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Evaluation set size must be between 1 and {_MAX_CANARY_SIZE}",
+        )
     canary_set = CanarySet.new(
         name=name,
         selection_seed=int(seed_raw),
         selection_method="random_unannotated",
-        target_size=40,
+        target_size=int(size_raw),
     )
     try:
         _get_store().create_canary_set(canary_set)
@@ -2704,6 +2818,17 @@ async def admin_remove_canary(request: Request, canary_set_id: str):
         _get_store().remove_canary_set(canary_set_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return RedirectResponse("/admin/canary", status_code=303)
+
+
+@app.post("/admin/canary/delete/{canary_set_id}")
+async def admin_delete_canary(request: Request, canary_set_id: str):
+    if not _is_admin(request):
+        raise HTTPException(status_code=403)
+    try:
+        _get_store().delete_canary_set(canary_set_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return RedirectResponse("/admin/canary", status_code=303)
 
 

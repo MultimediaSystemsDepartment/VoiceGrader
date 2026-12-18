@@ -40,6 +40,25 @@ def _select_round_output(active_predictions, outputs):
     return selected, decisions
 
 
+def _promotion_rejection_message(decision) -> str:
+    if decision["changed_predictions"] < decision["min_changed_predictions"]:
+        return (
+            "[REJECT] Candidate is behaviorally unchanged on the WER Monitor "
+            f"({decision['changed_predictions']}/"
+            f"{decision['compared_predictions']} transcripts changed)."
+        )
+    if decision["promote"]:
+        return (
+            "[REJECT] Candidate changed WER Monitor output but did not strictly "
+            f"improve corpus WER (delta={decision['delta']:+.4f})."
+        )
+    return (
+        "[REJECT] Candidate vs active corpus WER delta "
+        f"95% CI upper={decision['ci_high']:.4f} exceeds "
+        f"{decision['max_wer_regression']:.4f}."
+    )
+
+
 def _parse_args():
     parser = argparse.ArgumentParser(
         description="Evaluate model health on the WER Monitor"
@@ -175,18 +194,7 @@ def main() -> int:
         )
         if selected is None:
             store.set_setting("promotion_gate_status", "rejected")
-            if decision["changed_predictions"] < decision["min_changed_predictions"]:
-                print(
-                    "[REJECT] Candidate is behaviorally unchanged on the WER "
-                    f"Monitor ({decision['changed_predictions']}/"
-                    f"{decision['compared_predictions']} transcripts changed)."
-                )
-            else:
-                print(
-                    "[REJECT] Candidate vs active corpus WER delta "
-                    f"95% CI upper={decision['ci_high']:.4f} exceeds "
-                    f"{decision['max_wer_regression']:.4f}."
-                )
+            print(_promotion_rejection_message(decision))
             return 3
 
         model_version = (

@@ -528,11 +528,19 @@ def run_reward_audit(store: FeedbackStore) -> bool:
 def training_trigger_progress(store: FeedbackStore) -> tuple[int, int]:
     threshold_str = store.get_setting("training_threshold", "50")
     threshold = int(threshold_str) if threshold_str.isdigit() else 50
-    last_str = store.get_setting("annotations_at_last_training", "0")
+    model_version = store.get_active_policy_model_version() or ""
+    current = len(store.get_current_policy_preference_dataset())
+    watermark_model = store.get_setting(
+        "training_policy_watermark_model_version", ""
+    )
+    if watermark_model != model_version:
+        return current, threshold
+    last_str = store.get_setting(
+        "training_policy_annotations_at_last_training", "0"
+    )
     last = int(last_str) if last_str.isdigit() else 0
-    failed_str = store.get_setting("training_failed_at_annotations", "0")
+    failed_str = store.get_setting("training_policy_failed_at_annotations", "0")
     failed = int(failed_str) if failed_str.isdigit() else 0
-    current = store.get_stats().get("actionable_annotations", 0)
     return max(0, current - max(last, failed)), threshold
 
 
@@ -573,16 +581,42 @@ def queue_existing_wer_monitor_evaluation(store: FeedbackStore) -> bool:
     return True
 
 
+def recover_interrupted_queue_refill(store: FeedbackStore) -> bool:
+    """Requeue a refill whose child process was lost with the coordinator."""
+    if store.get_setting("queue_refill_status", "idle") != "running":
+        return False
+    store.set_setting("queue_refill_requested", "true")
+    store.set_setting("queue_refill_status", "queued")
+    store.set_setting(
+        "queue_refill_log",
+        "Interrupted refill requeued after coordinator restart",
+    )
+    log.warning("Interrupted queue refill detected and requeued.")
+    return True
+
+
 def run_training_once(store: FeedbackStore) -> bool:
     """Run one canonical pipeline and persist its annotation watermark."""
     stats = store.get_stats()
+    model_version = store.get_active_policy_model_version() or ""
+    policy_annotation_count = len(store.get_current_policy_preference_dataset())
     success = run_training(store)
     annotation_count = str(stats.get("actionable_annotations", 0))
+    store.set_setting("training_policy_watermark_model_version", model_version)
     if success:
         store.set_setting("annotations_at_last_training", annotation_count)
         store.set_setting("training_failed_at_annotations", "0")
+        store.set_setting(
+            "training_policy_annotations_at_last_training",
+            str(policy_annotation_count),
+        )
+        store.set_setting("training_policy_failed_at_annotations", "0")
     else:
         store.set_setting("training_failed_at_annotations", annotation_count)
+        store.set_setting(
+            "training_policy_failed_at_annotations",
+            str(policy_annotation_count),
+        )
     return success
 
 
@@ -722,6 +756,7 @@ def main() -> None:
     if store.get_setting("training_status") == "running":
         log.warning("Stale 'running' status found on startup -- resetting to 'failed'.")
         store.set_setting("training_status", "failed")
+    recover_interrupted_queue_refill(store)
 
     while True:
         try:

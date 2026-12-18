@@ -34,7 +34,12 @@
     <h2><span class="lang-pl">Publikacja ASR</span><span class="lang-en">ASR publication</span></h2>
     <p><strong>{{ settings.asr_publication_status }}</strong> <code>{{ settings.asr_publication_id }}</code></p>
     <p class="info-note">{{ settings.asr_publication_log }}</p>
-    <p class="info-note"><span class="lang-pl">Konwersję i weryfikację wykonuje osobny worker po zatwierdzeniu modelu. Błąd publikacji nie zmienia aktywnej polityki. Ponowną próbę wykonuje operator: </span><span class="lang-en">A separate worker converts and validates gate-approved models. Publication failure never changes the active policy. An operator can retry with: </span><code>python run_publish_model.py --if-ready</code></p>
+    <p class="info-note"><span class="lang-pl">Konwersję i weryfikację wykonuje osobny worker po zatwierdzeniu modelu. Błąd publikacji nie zmienia aktywnej polityki.</span><span class="lang-en">A separate worker converts and validates gate-approved models. Publication failure never changes the active policy.</span></p>
+    {% if settings.asr_publication_status == 'failed' %}
+    <form method="POST" action="/admin/asr-publication/retry">
+      <button type="submit" class="btn-secondary"><span class="lang-pl">Ponów publikację</span><span class="lang-en">Retry publication</span></button>
+    </form>
+    {% endif %}
   </section>
 
   <!-- ===== Live stats ===== -->

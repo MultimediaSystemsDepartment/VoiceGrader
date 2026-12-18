@@ -194,6 +194,58 @@ def paired_bootstrap_corpus_wer(
     }
 
 
+def paired_bootstrap_corpus_wer_effect_drift(
+    references: Sequence[str],
+    source_reference_hypotheses: Sequence[str],
+    source_candidate_hypotheses: Sequence[str],
+    runtime_reference_hypotheses: Sequence[str],
+    runtime_candidate_hypotheses: Sequence[str],
+    iterations: int = 2000,
+    seed: int = 42,
+) -> dict[str, float | str]:
+    vectors = (
+        references,
+        source_reference_hypotheses,
+        source_candidate_hypotheses,
+        runtime_reference_hypotheses,
+        runtime_candidate_hypotheses,
+    )
+    if not references or any(len(values) != len(references) for values in vectors[1:]):
+        raise ValueError("Effect-preservation transcripts must be non-empty and aligned")
+    clips = []
+    for values in zip(*vectors):
+        reference = values[0]
+        errors = [_word_error_counts(reference, hypothesis) for hypothesis in values[1:]]
+        if len({reference_words for _, reference_words in errors}) != 1:
+            raise ValueError("Reference word counts must match within each clip")
+        source_effect = errors[1][0] - errors[0][0]
+        runtime_effect = errors[3][0] - errors[2][0]
+        clips.append((source_effect, runtime_effect, errors[0][1]))
+
+    def effects(indices: Sequence[int]) -> tuple[float, float, float]:
+        reference_words = sum(clips[index][2] for index in indices)
+        if reference_words == 0:
+            raise ValueError("Corpus WER requires at least one reference word")
+        source = sum(clips[index][0] for index in indices) / reference_words
+        runtime = sum(clips[index][1] for index in indices) / reference_words
+        return source, runtime, runtime - source
+
+    rng = random.Random(seed)
+    samples = sorted(
+        effects([rng.randrange(len(clips)) for _ in clips])[2]
+        for _ in range(iterations)
+    )
+    source_delta, runtime_delta, drift = effects(range(len(clips)))
+    return {
+        "metric": "corpus_wer_effect_drift",
+        "source_delta": source_delta,
+        "runtime_delta": runtime_delta,
+        "delta": drift,
+        "ci_low": samples[int(0.025 * (iterations - 1))],
+        "ci_high": samples[int(0.975 * (iterations - 1))],
+    }
+
+
 def paired_corpus_wer_from_predictions(
     baseline_predictions: Sequence[dict],
     candidate_predictions: Sequence[dict],

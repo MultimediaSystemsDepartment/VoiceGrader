@@ -129,6 +129,17 @@ def test_monitor_ui_supports_selection_reroll_and_locked_wording() -> None:
     assert "paired_corpus_wer_from_predictions" in app_source
 
 
+def test_evaluation_set_size_is_configurable() -> None:
+    app_source = (ROOT / "web" / "app.py").read_text(encoding="utf-8")
+    monitor = (ROOT / "web" / "templates" / "canary.html").read_text(
+        encoding="utf-8"
+    )
+
+    assert 'form.get("target_size", _DEFAULT_CANARY_SIZE)' in app_source
+    assert "target_size=int(size_raw)" in app_source
+    assert monitor.count('name="target_size"') == 2
+
+
 def test_monitor_ui_can_delete_drafts_and_archive_locked_history() -> None:
     app_source = (ROOT / "web" / "app.py").read_text(encoding="utf-8")
     template = (ROOT / "web" / "templates" / "canary.html").read_text(encoding="utf-8")
@@ -483,9 +494,37 @@ def test_promotion_gate_is_explicit_in_evaluation_interfaces() -> None:
     assert "get_promotion_gate_canary_set()" in app_source
     assert 'action="/admin/canary/promotion-gate/{{ active_set.id }}"' in canary
     assert "Use for promotion gate" in canary
-    assert "Choose another promotion gate before archiving" in canary
+    assert "Choose another promotion gate before archiving or deleting" in canary
+    assert 'action="/admin/canary/delete/{{ active_set.id }}"' in canary
+    assert "Delete permanently" in canary
     assert "PROMOTION GATE" in canary
     assert "PROMOTION GATE" in health
+
+
+def test_model_health_shows_automatic_evaluation_progress() -> None:
+    app_source = (ROOT / "web" / "app.py").read_text(encoding="utf-8")
+    canary = (ROOT / "web" / "templates" / "canary.html").read_text(encoding="utf-8")
+    health = (ROOT / "web" / "templates" / "model_health.html").read_text(
+        encoding="utf-8"
+    )
+
+    assert "_wer_monitor_evaluation_view" in app_source
+    assert "evaluation_processed_clips" in app_source
+    assert "Automatic evaluation is running" in health
+    assert "This page refreshes automatically" in health
+    assert "run_evaluate_canary.py" not in health
+    assert "{% if not evaluation_in_progress %}" in canary
+
+
+def test_asr_publication_retry_is_queued_from_admin_ui() -> None:
+    app_source = (ROOT / "web" / "app.py").read_text(encoding="utf-8")
+    admin = (ROOT / "web" / "templates" / "admin.html").read_text(encoding="utf-8")
+
+    assert '@app.post("/admin/asr-publication/retry")' in app_source
+    assert 'set_setting("asr_publication_attempted_identity", "")' in app_source
+    assert 'action="/admin/asr-publication/retry"' in admin
+    assert "Retry publication" in admin
+    assert "run_publish_model.py" not in admin
 
 
 def test_admin_renders_training_error_without_a_current_step() -> None:

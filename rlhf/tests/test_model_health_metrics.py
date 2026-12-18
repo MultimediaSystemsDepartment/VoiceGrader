@@ -11,6 +11,7 @@ from evaluation.model_health import (
     normalize_lexical,
     paired_bootstrap_delta,
     paired_bootstrap_corpus_wer,
+    paired_bootstrap_corpus_wer_effect_drift,
     policy_promotion_decision,
     policy_promotion_from_predictions,
     profile_hash,
@@ -95,6 +96,22 @@ def test_corpus_wer_bootstrap_weights_clips_by_reference_words() -> None:
     assert mean_clip_delta > 0
     assert comparison["metric"] == "corpus_wer"
     assert comparison["delta"] == pytest.approx(-0.2)
+
+
+def test_corpus_wer_effect_drift_ignores_shared_runtime_offset() -> None:
+    result = paired_bootstrap_corpus_wer_effect_drift(
+        ["a b c", "d e"],
+        ["a b", "d e"],
+        ["a b c", "d e"],
+        ["a", "d x"],
+        ["a b", "d x"],
+        iterations=500,
+    )
+
+    assert result["source_delta"] == pytest.approx(-0.2)
+    assert result["runtime_delta"] == pytest.approx(-0.2)
+    assert result["delta"] == pytest.approx(0.0)
+    assert result["ci_high"] == pytest.approx(0.0)
 
 
 def test_policy_promotion_uses_corpus_wer_when_transcripts_are_available() -> None:

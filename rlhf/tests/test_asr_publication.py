@@ -62,7 +62,21 @@ def setup(tmp_path, monkeypatch):
             (converted / name).write_bytes(source.name.encode())
 
     monkeypatch.setattr(asr_publication, "convert_adapter", convert)
-    monkeypatch.setattr(asr_publication, "validate_conversion", lambda *args: {"ci_high": 0})
+    monkeypatch.setattr(
+        asr_publication,
+        "publication_reference_evaluation",
+        lambda *args: {"id": "base-evaluation", "checkpoint_id": "base", "stage": "base"},
+    )
+    monkeypatch.setattr(
+        asr_publication,
+        "convert_reference_model",
+        lambda *args: None,
+    )
+    monkeypatch.setattr(
+        asr_publication,
+        "validate_conversion",
+        lambda *args: {"runtime_comparison": {"ci_high": 0}},
+    )
     return store, paths
 
 

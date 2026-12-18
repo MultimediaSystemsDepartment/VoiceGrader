@@ -795,10 +795,16 @@ main {
 .canary-set-toolbar { display: flex; justify-content: space-between; align-items: end; gap: 1rem; margin-bottom: 1rem; }
 .canary-set-picker { display: flex; align-items: end; gap: 0.75rem; }
 .canary-archive-toggle { padding-bottom: 0.55rem; color: var(--text-dim); font-size: 0.75rem; }
-.canary-remove-row { display: flex; justify-content: flex-end; margin: -0.4rem 0 1rem; }
+.canary-remove-row { display: flex; justify-content: flex-end; gap: 0.5rem; margin: -0.4rem 0 1rem; }
 .gate-protection-note { color: var(--text-dim); font-size: 0.75rem; }
 .btn-destructive { padding: 0.45rem 0.7rem; border: 1px solid #c53030; border-radius: 4px; background: transparent; color: #9b2c2c; cursor: pointer; font: inherit; font-weight: 600; }
 .btn-destructive:hover { background: #fff5f5; }
+.evaluation-progress-panel { margin-bottom: 1rem; padding: 1rem; border: 1px solid #4299e1; border-radius: 6px; background: #ebf8ff; }
+.evaluation-progress-heading, .evaluation-progress-heading > div, .evaluation-progress-detail { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.evaluation-progress-panel p { margin: 0.75rem 0; }
+.evaluation-progress-panel small { display: block; margin-top: 0.55rem; color: var(--text-dim); }
+.evaluation-spinner { width: 0.8rem; height: 0.8rem; border: 2px solid #bee3f8; border-top-color: #2b6cb0; border-radius: 50%; animation: evaluation-spin 0.9s linear infinite; }
+@keyframes evaluation-spin { to { transform: rotate(360deg); } }
 .canary-set-toolbar label,
 .health-monitor-picker label { display: grid; gap: 0.3rem; color: var(--text-dim); font-size: 0.75rem; }
 .canary-set-toolbar select,

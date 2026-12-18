@@ -2018,6 +2018,70 @@ class FeedbackStore:
             )
         return "archived"
 
+    def delete_canary_set(self, canary_set_id: str) -> None:
+        """Permanently delete a non-gate monitor and its evaluation history."""
+        with self._conn() as conn:
+            canary_set = conn.execute(
+                "SELECT is_promotion_gate FROM canary_sets WHERE id = ?",
+                (canary_set_id,),
+            ).fetchone()
+            if canary_set is None:
+                raise ValueError(f"Unknown WER Monitor: {canary_set_id}")
+            if canary_set["is_promotion_gate"]:
+                raise ValueError(
+                    "Choose another promotion gate before deleting this evaluation set"
+                )
+            active_evaluation = conn.execute(
+                """SELECT 1 FROM canary_evaluations
+                   WHERE canary_set_id = ? AND status IN ('queued', 'running')
+                   LIMIT 1""",
+                (canary_set_id,),
+            ).fetchone()
+            requested_set = conn.execute(
+                """SELECT value FROM settings
+                   WHERE key = 'wer_monitor_evaluation_canary_set_id'"""
+            ).fetchone()
+            requested_status = conn.execute(
+                """SELECT value FROM settings
+                   WHERE key = 'wer_monitor_evaluation_status'"""
+            ).fetchone()
+            request_active = (
+                requested_set
+                and requested_set["value"] == canary_set_id
+                and requested_status
+                and requested_status["value"] in {"queued", "running"}
+            )
+            if active_evaluation or request_active:
+                raise ValueError(
+                    "Wait for the WER Monitor evaluation to finish before deleting it"
+                )
+            conn.execute(
+                """DELETE FROM canary_predictions
+                   WHERE evaluation_id IN (
+                       SELECT id FROM canary_evaluations WHERE canary_set_id = ?
+                   )""",
+                (canary_set_id,),
+            )
+            conn.execute(
+                "DELETE FROM canary_evaluations WHERE canary_set_id = ?",
+                (canary_set_id,),
+            )
+            conn.execute(
+                "DELETE FROM canary_items WHERE canary_set_id = ?",
+                (canary_set_id,),
+            )
+            conn.execute("DELETE FROM canary_sets WHERE id = ?", (canary_set_id,))
+            if requested_set and requested_set["value"] == canary_set_id:
+                conn.execute(
+                    """DELETE FROM settings
+                       WHERE key IN (
+                           'wer_monitor_evaluation_canary_set_id',
+                           'wer_monitor_evaluation_requested',
+                           'wer_monitor_evaluation_status',
+                           'wer_monitor_evaluation_log'
+                       )"""
+                )
+
     def reveal_canary_ground_truth(self, item_id: str) -> str:
         """Record an admin GT reveal and return the catalogue reference."""
         with self._conn() as conn:
@@ -2210,7 +2274,8 @@ class FeedbackStore:
                 raise ValueError("Only a frozen WER Monitor can be unfrozen")
             active_evaluation = conn.execute(
                 """SELECT 1 FROM canary_evaluations
-                   WHERE canary_set_id = ? AND status = 'running' LIMIT 1""",
+                   WHERE canary_set_id = ? AND status IN ('queued', 'running')
+                   LIMIT 1""",
                 (canary_set_id,),
             ).fetchone()
             requested_set = conn.execute("""SELECT value FROM settings
@@ -2221,11 +2286,11 @@ class FeedbackStore:
                 requested_set
                 and requested_set["value"] == canary_set_id
                 and evaluation_status
-                and evaluation_status["value"] == "running"
+                and evaluation_status["value"] in {"queued", "running"}
             )
             if active_evaluation or request_running:
                 raise ValueError(
-                    "Wait for the running WER Monitor evaluation to finish"
+                    "Wait for the queued or running WER Monitor evaluation to finish"
                 )
             base_name = re.sub(r" \(revision \d+\)$", "", canary_set["name"])
             revision_count = conn.execute(
@@ -2536,7 +2601,7 @@ class FeedbackStore:
                 raise ValueError("Wait for training to finish before changing the gate")
             evaluation = conn.execute("""SELECT value FROM settings
                    WHERE key = 'wer_monitor_evaluation_status'""").fetchone()
-            if evaluation and evaluation["value"] == "running":
+            if evaluation and evaluation["value"] in {"queued", "running"}:
                 raise ValueError(
                     "Wait for model evaluation to finish before changing the gate"
                 )

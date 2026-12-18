@@ -5,7 +5,11 @@ import json
 from pathlib import Path
 import pytest
 
-from run_evaluate_canary import _intermediate_sft_checkpoint_id, _select_round_output
+from run_evaluate_canary import (
+    _intermediate_sft_checkpoint_id,
+    _promotion_rejection_message,
+    _select_round_output,
+)
 from utils.policy_checkpoint import (
     ensure_active_policy_model_version,
     find_latest_policy_checkpoint,
@@ -102,6 +106,23 @@ def test_round_output_selection_requires_strict_wer_improvement() -> None:
 
     assert decisions["sft"]["promote"] is True
     assert selected is None
+
+
+def test_strict_improvement_rejection_message_is_not_reported_as_regression() -> None:
+    message = _promotion_rejection_message(
+        {
+            "changed_predictions": 1,
+            "min_changed_predictions": 1,
+            "compared_predictions": 40,
+            "promote": True,
+            "delta": 0.0,
+            "ci_high": 0.0,
+            "max_wer_regression": 0.01,
+        }
+    )
+
+    assert "did not strictly improve" in message
+    assert "exceeds" not in message
 
 
 def test_explicit_active_policy_wins_over_newer_checkpoint(tmp_path: Path) -> None:

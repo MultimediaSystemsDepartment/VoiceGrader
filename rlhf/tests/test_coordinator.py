@@ -26,6 +26,7 @@ import scripts.coordinator as coordinator
 from scripts.coordinator import (
     _pipeline,
     check_trigger,
+    recover_interrupted_queue_refill,
     run_embedded_diagnostics,
     run_training_once,
     update_coordinator_heartbeat,
@@ -284,15 +285,19 @@ def test_failed_automatic_round_waits_for_new_feedback():
             "training_status": "failed",
             "training_requested": "false",
             "training_threshold": "50",
-            "annotations_at_last_training": "0",
-            "training_failed_at_annotations": "60",
+            "training_policy_watermark_model_version": "policy-a",
+            "training_policy_annotations_at_last_training": "0",
+            "training_policy_failed_at_annotations": "60",
         }
 
         def get_setting(self, key, default=None):
             return self.settings.get(key, default)
 
-        def get_stats(self):
-            return {"actionable_annotations": 60}
+        def get_active_policy_model_version(self):
+            return "policy-a"
+
+        def get_current_policy_preference_dataset(self):
+            return [{}] * 60
 
     should_train, reason = check_trigger(Store())
 
@@ -306,12 +311,19 @@ def test_run_training_once_persists_annotation_watermark(
 ) -> None:
     store = FeedbackStore(tmp_path / "feedback.sqlite")
     store.get_stats = lambda: {"actionable_annotations": 7}
+    store.get_active_policy_model_version = lambda: "policy-a"
+    store.get_current_policy_preference_dataset = lambda: [{}] * 5
     monkeypatch.setattr(coordinator, "run_training", lambda active_store: success)
 
     assert run_training_once(store) is success
     assert store.get_setting("training_failed_at_annotations") == expected_failed
+    assert store.get_setting("training_policy_watermark_model_version") == "policy-a"
+    assert store.get_setting("training_policy_failed_at_annotations") == (
+        "0" if success else "5"
+    )
     if success:
         assert store.get_setting("annotations_at_last_training") == "7"
+        assert store.get_setting("training_policy_annotations_at_last_training") == "5"
 
 
 def test_coordinator_heartbeat_is_persisted(tmp_path) -> None:
@@ -352,17 +364,53 @@ def test_trigger_progress_uses_latest_attempt_watermark():
     class Store:
         settings = {
             "training_threshold": "50",
-            "annotations_at_last_training": "791",
-            "training_failed_at_annotations": "843",
+            "training_policy_watermark_model_version": "policy-a",
+            "training_policy_annotations_at_last_training": "791",
+            "training_policy_failed_at_annotations": "843",
         }
 
         def get_setting(self, key, default=None):
             return self.settings.get(key, default)
 
-        def get_stats(self):
-            return {"actionable_annotations": 871}
+        def get_active_policy_model_version(self):
+            return "policy-a"
+
+        def get_current_policy_preference_dataset(self):
+            return [{}] * 871
 
     assert coordinator.training_trigger_progress(Store()) == (28, 50)
+
+
+def test_trigger_progress_resets_for_new_active_policy() -> None:
+    class Store:
+        settings = {
+            "training_threshold": "50",
+            "training_policy_watermark_model_version": "policy-a",
+            "training_policy_annotations_at_last_training": "100",
+        }
+
+        def get_setting(self, key, default=None):
+            return self.settings.get(key, default)
+
+        def get_active_policy_model_version(self):
+            return "policy-b"
+
+        def get_current_policy_preference_dataset(self):
+            return [{}] * 12
+
+    assert coordinator.training_trigger_progress(Store()) == (12, 50)
+
+
+def test_interrupted_queue_refill_is_requeued(tmp_path) -> None:
+    store = FeedbackStore(tmp_path / "feedback.sqlite")
+    store.set_setting("queue_refill_status", "running")
+    store.set_setting("queue_refill_requested", "false")
+
+    assert recover_interrupted_queue_refill(store) is True
+    assert store.get_setting("queue_refill_status") == "queued"
+    assert store.get_setting("queue_refill_requested") == "true"
+    assert "restart" in store.get_setting("queue_refill_log")
+    assert recover_interrupted_queue_refill(store) is False
 
 
 def test_requested_wer_monitor_evaluation_records_completion(
